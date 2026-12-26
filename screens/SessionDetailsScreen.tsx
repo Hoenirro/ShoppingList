@@ -24,13 +24,13 @@ export default function SessionDetailsScreen({ route, navigation }: any) {
   const handleShare = async () => {
     if (!session) return;
     try {
-      const items = session.items.map(i => `• ${i.name}: $${i.price.toFixed(2)}`).join('\n');
+      const items = session.items.filter(i => i.checked).map(i => `• ${i.name}: $${i.price.toFixed(2)}`).join('\n');
       await Share.share({ message: `${session.listName}\n${new Date(session.date).toLocaleString()}\nTotal: $${session.total.toFixed(2)}\n\n${items}` });
     } catch (e) { Alert.alert('Error', 'Failed to share'); }
   };
 
   const handleDelete = () => {
-    Alert.alert('Delete Session', 'Delete this session?', [
+    Alert.alert('Delete Trip', 'Delete this trip from your shopping history?', [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Delete', style: 'destructive', onPress: async () => { await ShoppingListStorage.deleteSession(sessionId); navigation.goBack(); } },
     ]);
@@ -46,21 +46,21 @@ export default function SessionDetailsScreen({ route, navigation }: any) {
       <StatusBar barStyle={theme.statusBarStyle} backgroundColor={theme.headerBg} />
 
       {/* Total card */}
-      <View style={[styles.totalCard, { backgroundColor: theme.accent, ...makeShadow(theme, 'md') }]}>
+      <View style={[styles.totalCard, { backgroundColor: theme.card }, makeShadow(theme, 'md')]}>
         <View style={styles.totalCardHeader}>
-          <View>
-            <Text style={[styles.totalCardTitle, { color: theme.accentText, opacity: 0.85 }]}>{session.listName}</Text>
-            <Text style={[styles.totalCardDate, { color: theme.accentText, opacity: 0.65 }]}>{new Date(session.date).toLocaleString()}</Text>
+          <View style={{ flex: 1, marginRight: 8 }}>
+            <Text style={[styles.totalCardTitle, { color: theme.text }]}>{session.listName}</Text>
+            <Text style={[styles.totalCardDate, { color: theme.textMuted }]}>{new Date(session.date).toLocaleString()}</Text>
           </View>
           <TouchableOpacity onPress={handleShare} style={[styles.shareBtn, { backgroundColor: 'rgba(255,255,255,0.2)' }]}>
             <Text style={{ fontSize: 18 }}>📤</Text>
           </TouchableOpacity>
         </View>
-        <Text style={[styles.totalAmount, { color: theme.accentText }]}>${session.total.toFixed(2)}</Text>
+        <Text style={[styles.totalAmount, { color: theme.accent }]}>${session.total.toFixed(2)}</Text>
       </View>
 
       {/* Stats row */}
-      <View style={[styles.statsRow, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+      <View style={[styles.statsRow, { backgroundColor: theme.surface }, c.panelBorder]}>
         {[
           { label: 'Total', value: session.items.length, color: theme.text },
           { label: 'Purchased', value: checked.length, color: theme.success },
@@ -142,7 +142,7 @@ export default function SessionDetailsScreen({ route, navigation }: any) {
           <Text style={c.primaryButtonText}>Use This List Again</Text>
         </TouchableOpacity>
         <TouchableOpacity style={[c.ghostButton, { borderColor: theme.danger + '66' }]} onPress={handleDelete}>
-          <Text style={[c.ghostButtonText, { color: theme.danger }]}>Delete Session</Text>
+          <Text style={[c.ghostButtonText, { color: theme.danger }]}>Delete Trip</Text>
         </TouchableOpacity>
       </View>
     </ScrollView>
@@ -154,7 +154,7 @@ const styles = StyleSheet.create({
   totalCard: { margin: 14, borderRadius: 16, padding: 20 },
   totalCardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 12 },
   totalCardTitle: { fontSize: 16, fontWeight: '700' },
-  totalCardDate: { fontSize: 12, marginTop: 2 },
+  totalCardDate: { fontSize: 13, marginTop: 2 },
   shareBtn: { width: 38, height: 38, borderRadius: 19, justifyContent: 'center', alignItems: 'center' },
   totalAmount: { fontSize: 40, fontWeight: '800' },
   statsRow: { flexDirection: 'row', marginHorizontal: 14, marginBottom: 14, borderRadius: 14, borderWidth: 1, padding: 16, justifyContent: 'space-around' },
@@ -163,7 +163,7 @@ const styles = StyleSheet.create({
   statLabel: { fontSize: 11, fontWeight: '600' },
   receipt: { width: '100%', height: 180, borderRadius: 10 },
   receiptHint: { marginTop: 8, borderRadius: 8, paddingVertical: 6, alignItems: 'center' },
-  receiptHintText: { fontSize: 12, fontWeight: '500' },
+  receiptHintText: { fontSize: 13, fontWeight: '500' },
   fullscreenOverlay: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.95)',

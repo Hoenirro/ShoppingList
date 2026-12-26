@@ -1,3 +1,4 @@
+import { brandLabel } from '../utils/brands';
 // screens/PriceHistoryScreen.tsx
 import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, StatusBar } from 'react-native';
@@ -36,13 +37,13 @@ export default function PriceHistoryScreen({ route, navigation }: any) {
       <StatusBar barStyle={theme.statusBarStyle} backgroundColor={theme.headerBg} />
 
       {/* Header */}
-      <View style={[styles.header, { backgroundColor: theme.surface, borderBottomColor: theme.divider }]}>
+      <View style={[styles.header, c.toolbar]}>
         <Text style={[styles.itemName, { color: theme.text }]}>{item.name}</Text>
         {item.variants.length > 1 && (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
             {item.variants.map((v, i) => (
               <TouchableOpacity key={i} style={[c.chip, i === selectedVariantIndex && c.chipSelected]} onPress={() => setSelectedVariantIndex(i)}>
-                <Text style={[c.chipText, i === selectedVariantIndex && c.chipTextSelected]}>{v.brand}</Text>
+                <Text style={[c.chipText, i === selectedVariantIndex && c.chipTextSelected]}>{brandLabel(v.brand)}</Text>
               </TouchableOpacity>
             ))}
           </ScrollView>
@@ -50,7 +51,7 @@ export default function PriceHistoryScreen({ route, navigation }: any) {
       </View>
 
       {/* Stats */}
-      <View style={[styles.statsRow, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+      <View style={[styles.statsRow, { backgroundColor: theme.surface }, c.panelBorder]}>
         {[
           { label: 'Average', value: avgPrice, color: theme.text },
           { label: 'Lowest', value: minPrice, color: theme.success },
@@ -84,7 +85,7 @@ export default function PriceHistoryScreen({ route, navigation }: any) {
 
       {/* Full history */}
       <View style={[c.card, { marginHorizontal: 14 }]}>
-        <Text style={c.sectionTitle}>Price History — {variant.brand}</Text>
+        <Text style={c.sectionTitle}>Price History{variant.brand !== 'no-brand' ? ' — ' + variant.brand : ''}</Text>
         {sorted.length === 0 ? (
           <Text style={[styles.noHistory, { color: theme.textSubtle }]}>No history yet</Text>
         ) : (
@@ -131,13 +132,13 @@ const styles = StyleSheet.create({
   statValue: { fontSize: 20, fontWeight: '700', marginBottom: 3 },
   statLabel: { fontSize: 11, fontWeight: '600' },
   lastDate: { fontSize: 16, fontWeight: '600', marginBottom: 2 },
-  lastSub: { fontSize: 12 },
+  lastSub: { fontSize: 13 },
   lastPrice: { fontSize: 26, fontWeight: '800' },
   noHistory: { textAlign: 'center', paddingVertical: 20, fontSize: 14 },
   historyRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 12, borderBottomWidth: 1 },
   historyDate: { fontSize: 15, fontWeight: '500' },
-  historySub: { fontSize: 12, marginTop: 2 },
+  historySub: { fontSize: 13, marginTop: 2 },
   historyRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  delta: { fontSize: 12, fontWeight: '600' },
+  delta: { fontSize: 13, fontWeight: '600' },
   historyPrice: { fontSize: 17, fontWeight: '700' },
 });

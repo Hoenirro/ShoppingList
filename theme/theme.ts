@@ -8,6 +8,7 @@ export interface AppTheme {
 
   // Backgrounds
   bg: string;
+  gradient: string;
   surface: string;
   card: string;
   elevated: string;
@@ -23,6 +24,7 @@ export interface AppTheme {
 
   // Semantic
   success: string;
+  successText: string;
   danger: string;
   warning: string;
 
@@ -48,196 +50,196 @@ export interface AppTheme {
   statusBarStyle: 'light-content' | 'dark-content';
 }
 
-export const THEMES: AppTheme[] = [
-  {
-    id: 'fresh',
-    name: 'Fresh',
-    emoji: '🌿',
-    dark: false,
-    bg: '#F2F7F4',
-    surface: '#FFFFFF',
-    card: '#FFFFFF',
-    elevated: '#FFFFFF',
-    text: '#1A2E22',
-    textMuted: '#5A7A65',
-    textSubtle: '#9EB5A5',
-    accent: '#2E9E60',
-    accentText: '#FFFFFF',
-    success: '#2E9E60',
-    danger: '#E05252',
-    warning: '#E09E30',
-    border: '#D8EDE1',
-    divider: '#EAF4EE',
-    inputBg: '#F2F7F4',
-    inputBorder: '#C5DFCE',
-    placeholder: '#9EB5A5',
-    chip: '#E6F2EC',
-    chipSelected: '#2E9E60',
-    chipText: '#2E9E60',
-    chipSelectedText: '#FFFFFF',
-    headerBg: '#FFFFFF',
-    headerText: '#1A2E22',
-    headerTint: '#2E9E60',
-    statusBarStyle: 'dark-content',
-  },
-  {
-    id: 'midnight',
-    name: 'Midnight',
-    emoji: '🌙',
-    dark: true,
-    bg: '#0D1117',
-    surface: '#161B22',
-    card: '#1C2330',
-    elevated: '#21293A',
-    text: '#E6EDF3',
-    textMuted: '#8B949E',
-    textSubtle: '#484F58',
-    accent: '#58A6FF',
-    accentText: '#0D1117',
-    success: '#3FB950',
-    danger: '#F85149',
-    warning: '#D29922',
-    border: '#30363D',
-    divider: '#21262D',
-    inputBg: '#0D1117',
-    inputBorder: '#30363D',
-    placeholder: '#484F58',
-    chip: '#21262D',
-    chipSelected: '#58A6FF',
-    chipText: '#8B949E',
-    chipSelectedText: '#0D1117',
-    headerBg: '#161B22',
-    headerText: '#E6EDF3',
-    headerTint: '#58A6FF',
-    statusBarStyle: 'light-content',
-  },
-  {
-    id: 'sunset',
-    name: 'Sunset',
-    emoji: '🌅',
-    dark: false,
-    bg: '#FFF8F4',
-    surface: '#FFFFFF',
-    card: '#FFFFFF',
-    elevated: '#FFFFFF',
-    text: '#2D1206',
-    textMuted: '#8B4A20',
-    textSubtle: '#C9906A',
-    accent: '#E85D20',
-    accentText: '#FFFFFF',
-    success: '#3DAA6E',
-    danger: '#D63030',
-    warning: '#D99020',
-    border: '#FFD9C4',
-    divider: '#FFEEE6',
-    inputBg: '#FFF8F4',
-    inputBorder: '#FFCFB5',
-    placeholder: '#C9906A',
-    chip: '#FFE8DA',
-    chipSelected: '#E85D20',
-    chipText: '#E85D20',
-    chipSelectedText: '#FFFFFF',
-    headerBg: '#FFFFFF',
-    headerText: '#2D1206',
-    headerTint: '#E85D20',
-    statusBarStyle: 'dark-content',
-  },
-  {
-    id: 'grape',
-    name: 'Grape',
-    emoji: '🍇',
-    dark: true,
-    bg: '#140A1E',
-    surface: '#1E1030',
-    card: '#261440',
-    elevated: '#301A50',
-    text: '#F0E8FF',
-    textMuted: '#9A78CC',
-    textSubtle: '#5C3E80',
-    accent: '#C084FC',
-    accentText: '#140A1E',
-    success: '#60D9A0',
-    danger: '#F27575',
-    warning: '#D4A028',
-    border: '#3D2266',
-    divider: '#2A1650',
-    inputBg: '#140A1E',
-    inputBorder: '#3D2266',
-    placeholder: '#5C3E80',
-    chip: '#261440',
-    chipSelected: '#C084FC',
-    chipText: '#9A78CC',
-    chipSelectedText: '#140A1E',
-    headerBg: '#1E1030',
-    headerText: '#F0E8FF',
-    headerTint: '#C084FC',
-    statusBarStyle: 'light-content',
-  },
-  {
-    id: 'arctic',
-    name: 'Arctic',
-    emoji: '❄️',
-    dark: false,
-    bg: '#EEF4FB',
-    surface: '#FFFFFF',
-    card: '#FFFFFF',
-    elevated: '#FFFFFF',
-    text: '#0D1E33',
-    textMuted: '#4A6A8A',
-    textSubtle: '#9BB4CC',
-    accent: '#1A6FC4',
-    accentText: '#FFFFFF',
-    success: '#1E9E6E',
-    danger: '#D94040',
-    warning: '#C8880E',
-    border: '#C8DCED',
-    divider: '#E0EBF5',
-    inputBg: '#EEF4FB',
-    inputBorder: '#B5CEDF',
-    placeholder: '#9BB4CC',
-    chip: '#DDE9F5',
-    chipSelected: '#1A6FC4',
-    chipText: '#1A6FC4',
-    chipSelectedText: '#FFFFFF',
-    headerBg: '#FFFFFF',
-    headerText: '#0D1E33',
-    headerTint: '#1A6FC4',
-    statusBarStyle: 'dark-content',
-  },
-  {
-    id: 'ember',
-    name: 'Ember',
-    emoji: '🔥',
-    dark: true,
-    bg: '#120800',
-    surface: '#1E0E00',
-    card: '#2A1400',
-    elevated: '#361A00',
-    text: '#FFE8CC',
-    textMuted: '#C4783A',
-    textSubtle: '#6E3E10',
-    accent: '#FF8C00',
-    accentText: '#120800',
-    success: '#4EC080',
-    danger: '#FF4040',
-    warning: '#FFB800',
-    border: '#4A2A00',
-    divider: '#2E1800',
-    inputBg: '#120800',
-    inputBorder: '#4A2A00',
-    placeholder: '#6E3E10',
-    chip: '#2A1400',
-    chipSelected: '#FF8C00',
-    chipText: '#C4783A',
-    chipSelectedText: '#120800',
-    headerBg: '#1E0E00',
-    headerText: '#FFE8CC',
-    headerTint: '#FF8C00',
-    statusBarStyle: 'light-content',
-  },
-];
+const LOGO_RED = '#D91233';
+const CHERRY = '#78122F';
 
-export const DEFAULT_THEME_ID = 'fresh';
+const signature: AppTheme = {
+  id: 'signature',
+  name: 'Signature',
+  emoji: '🛒',
+  dark: true,
+  bg: '#000000',
+  gradient: `linear-gradient(180deg, ${LOGO_RED} 0%, #940C28 8%, #400916 20%, #100306 32%, #000000 44%)`,
+  surface: '#151718',
+  card: '#1E2022',
+  elevated: '#292C2E',
+  text: '#FFFFFF',
+  textMuted: '#D2D7D5',
+  textSubtle: '#B7BFBD',
+  accent: '#77EE90',
+  accentText: '#082311',
+  success: '#57E980',
+  successText: '#082311',
+  danger: '#FF8898',
+  warning: '#FFD373',
+  border: '#484E50',
+  divider: '#323738',
+  inputBg: '#282B2E',
+  inputBorder: '#555D5F',
+  placeholder: '#B9C2BF',
+  chip: '#303535',
+  chipSelected: '#77EE90',
+  chipText: '#E3F9E9',
+  chipSelectedText: '#082311',
+  headerBg: LOGO_RED,
+  headerText: '#FFFFFF',
+  headerTint: '#FFFFFF',
+  statusBarStyle: 'light-content',
+};
+
+const blackCherry: AppTheme = {
+  id: 'black-cherry',
+  name: 'Black Cherry',
+  emoji: '🍒',
+  dark: true,
+  bg: '#060405',
+  gradient: `linear-gradient(180deg, ${CHERRY} 0%, #4A0E20 7%, #220911 15%, #060405 29%)`,
+  surface: '#191416',
+  card: '#251E21',
+  elevated: '#32282B',
+  text: '#FFFAF3',
+  textMuted: '#E0D0CB',
+  textSubtle: '#C9B6B1',
+  accent: '#FFD479',
+  accentText: '#211606',
+  success: '#84E2A6',
+  successText: '#0F2117',
+  danger: '#FF90A6',
+  warning: '#FFB17A',
+  border: '#554349',
+  divider: '#3E3035',
+  inputBg: '#30262B',
+  inputBorder: '#69555D',
+  placeholder: '#CDBAB5',
+  chip: '#3B2D32',
+  chipSelected: '#FFD479',
+  chipText: '#FFEDD5',
+  chipSelectedText: '#211606',
+  headerBg: CHERRY,
+  headerText: '#FFF8EE',
+  headerTint: '#FFE2AA',
+  statusBarStyle: 'light-content',
+};
+
+const blush: AppTheme = {
+  id: 'blush',
+  name: 'Blush',
+  emoji: '🍓',
+  dark: false,
+  bg: '#FAF6F6',
+  gradient: 'linear-gradient(180deg, #FF9FAE 0%, #FFCBD2 10%, #FFE7E9 21%, #FAF6F6 40%)',
+  surface: '#FFFFFF',
+  card: '#FFFFFF',
+  elevated: '#FFF9F9',
+  text: '#291C22',
+  textMuted: '#58494F',
+  textSubtle: '#6B575F',
+  accent: '#00653F',
+  accentText: '#FFFFFF',
+  success: '#00704A',
+  successText: '#FFFFFF',
+  danger: '#A81535',
+  warning: '#9D5200',
+  border: '#D7C9CD',
+  divider: '#ECE2E4',
+  inputBg: '#FFF9FA',
+  inputBorder: '#CAB9C0',
+  placeholder: '#755F68',
+  chip: '#F4E9EC',
+  chipSelected: '#00653F',
+  chipText: '#47363E',
+  chipSelectedText: '#FFFFFF',
+  headerBg: '#FF9FAE',
+  headerText: '#291C22',
+  headerTint: '#291C22',
+  statusBarStyle: 'dark-content',
+};
+
+const honey: AppTheme = {
+  ...blush,
+  id: 'honey',
+  name: 'Honey',
+  emoji: '🍯',
+  bg: '#FBF7ED',
+  gradient: 'linear-gradient(180deg, #FFD171 0%, #FFE2A4 7%, #FFF0CF 16%, #FBF7ED 33%)',
+  surface: '#FFFCF5',
+  elevated: '#FFFAF0',
+  text: '#2B201B',
+  textMuted: '#584B40',
+  textSubtle: '#705D4C',
+  accent: '#8F2043',
+  border: '#D8CBB5',
+  divider: '#EEE5D4',
+  inputBg: '#FFFDF7',
+  inputBorder: '#CCBCA2',
+  placeholder: '#73624F',
+  chip: '#F5ECDB',
+  chipSelected: '#8F2043',
+  chipText: '#483B2E',
+  headerBg: '#FFD171',
+  headerText: '#2B201B',
+  headerTint: '#642239',
+};
+
+export const THEMES = [signature, blackCherry, blush, honey];
+export const DEFAULT_THEME_ID = signature.id;
+
+// Each backdrop supplies the neutral surfaces and readable text for its brightness.
+const backgrounds = {
+  Black: signature,
+  Navy: { ...signature, bg: '#0A1527', surface: '#122038', card: '#192941', chip: '#25364E', inputBg: '#202E42' },
+  Plum: { ...blackCherry, bg: '#210F23', surface: '#29162D', card: '#302037', chip: '#402B42', inputBg: '#38243A' },
+  Pearl: blush,
+  Cream: honey,
+  Mist: { ...blush, bg: '#E3F3F1', chip: '#E4F2F2', inputBg: '#F8FDFC', inputBorder: '#B3CDCB', divider: '#DDEAE8' },
+};
+
+// Pair each hue with a softer header and deeper action color on light backgrounds.
+const hues = {
+  Ruby:   { darkTop: LOGO_RED,   lightTop: '#FF9FAE', darkAction: '#FFA3AB', lightAction: '#AB173E' },
+  Gold:   { darkTop: '#864607', lightTop: '#FFD171', darkAction: '#FFD479', lightAction: '#844400' },
+  Green:  { darkTop: '#056147', lightTop: '#94E4B6', darkAction: '#77EE90', lightAction: '#00653F' },
+  Blue:   { darkTop: '#164FA2', lightTop: '#9BCBFF', darkAction: '#8DCBFF', lightAction: '#1655A5' },
+  Violet: { darkTop: '#6837A2', lightTop: '#C9AEFF', darkAction: '#D4B1FF', lightAction: '#64359D' },
+  Rose:   { darkTop: '#9D245F', lightTop: '#FFB2D7', darkAction: '#FFA4D3', lightAction: '#95245D' },
+};
+
+export type CustomColors = {
+  background: keyof typeof backgrounds;
+  header: keyof typeof hues;
+  accent: keyof typeof hues;
+};
+
+export const DEFAULT_COLORS: CustomColors = { background: 'Navy', header: 'Blue', accent: 'Gold' };
+
+export function readColors(saved: string | null): CustomColors {
+  if (saved) {
+    try {
+      const { background, header, accent } = JSON.parse(saved);
+      if (Object.keys(backgrounds).includes(background) && Object.keys(hues).includes(header)
+          && Object.keys(hues).includes(accent)) return { background, header, accent };
+    } catch { /* An invalid preference should not prevent the app from opening. */ }
+  }
+  return DEFAULT_COLORS;
+}
+
+export function colorChoices(field: keyof CustomColors, dark: boolean) {
+  if (field === 'background') return Object.entries(backgrounds).map(([name, t]) => ({ name, color: t.bg }));
+  const key = field === 'header' ? (dark ? 'darkTop' : 'lightTop') : (dark ? 'darkAction' : 'lightAction');
+  return Object.entries(hues).map(([name, hue]) => ({ name, color: hue[key] }));
+}
+
+export function customTheme(colors: CustomColors): AppTheme {
+  const base = backgrounds[colors.background];
+  const headerBg = hues[colors.header][base.dark ? 'darkTop' : 'lightTop'];
+  const accent = hues[colors.accent][base.dark ? 'darkAction' : 'lightAction'];
+  return {
+    ...base, id: 'custom', name: 'Custom', emoji: '🎨',
+    headerBg, headerText: base.text, headerTint: base.text,
+    accent, chipSelected: accent,
+    gradient: `linear-gradient(180deg, ${headerBg} 0%, ${base.bg} 36%)`,
+  };
+}
 
 // Shared shadow style factory
 export const makeShadow = (theme: AppTheme, depth: 'sm' | 'md' | 'lg' = 'sm') => {
@@ -253,19 +255,30 @@ export const makeShadow = (theme: AppTheme, depth: 'sm' | 'md' | 'lg' = 'sm') =>
   };
 };
 
+// Draw on a stationary native View, including on screens rooted in a ScrollView.
+export const screenBackground = (t: AppTheme) => ({
+  flex: 1,
+  backgroundColor: t.bg,
+  experimental_backgroundImage: t.gradient,
+});
+
+export const toolbarStyle = { backgroundColor: 'transparent', borderBottomWidth: 0 };
+
 // Common reusable style fragments
 export const makeCommonStyles = (t: AppTheme) => ({
   screen: {
     flex: 1,
-    backgroundColor: t.bg,
+    backgroundColor: 'transparent',
   },
+  toolbar: toolbarStyle,
+  panelBorder: { borderColor: 'transparent' },
   card: {
     backgroundColor: t.card,
-    borderRadius: 12,
+    borderRadius: 18,
     padding: 14,
     marginBottom: 10,
     borderWidth: 1,
-    borderColor: t.border,
+    borderColor: 'transparent',
     ...makeShadow(t, 'sm'),
   },
   sectionTitle: {
@@ -312,7 +325,7 @@ export const makeCommonStyles = (t: AppTheme) => ({
     justifyContent: 'center' as const,
   },
   dangerButtonText: {
-    color: '#fff',
+    color: t.accentText,
     fontSize: 15,
     fontWeight: '700' as const,
   },
@@ -322,7 +335,7 @@ export const makeCommonStyles = (t: AppTheme) => ({
     borderRadius: 12,
     alignItems: 'center' as const,
     justifyContent: 'center' as const,
-    borderWidth: 1,
+    borderWidth: 0,
     borderColor: t.border,
   },
   ghostButtonText: {
@@ -331,8 +344,8 @@ export const makeCommonStyles = (t: AppTheme) => ({
     fontWeight: '600' as const,
   },
   thumbnail: {
-    width: 52,
-    height: 52,
+    width: 48,
+    height: 48,
     borderRadius: 10,
     marginRight: 12,
   },
@@ -384,10 +397,10 @@ export const makeCommonStyles = (t: AppTheme) => ({
   modalCard: {
     backgroundColor: t.surface,
     borderRadius: 18,
-    padding: 22,
+    padding: 18,
     width: '88%' as const,
     maxWidth: 420,
-    borderWidth: 1,
+    borderWidth: 0,
     borderColor: t.border,
     ...makeShadow(t, 'lg'),
   },

@@ -61,6 +61,7 @@ export interface ShoppingSession {
     name: string;
     brand: string;
     price: number;
+    category?: string | null; // Missing on older trips, null when uncategorized at checkout.
     checked: boolean;
   }[];
 }
@@ -70,6 +71,7 @@ export interface ActiveSession {
   listId: string;
   listName: string;
   startTime: number;
+  itemPrices?: Record<string, number>;
   items: {
     masterItemId: string;
     variantIndex: number;
@@ -95,10 +97,11 @@ export type RootStackParamList = {
   Welcome: undefined;
   Theme: undefined;
   ItemManager: undefined;
-  ShoppingList: { listId: string };
+  ShoppingList: { listId: string; openPicker?: boolean };
   ActiveList: { listId: string };
-  EditMasterItem: { itemId?: string; returnTo?: string; listId?: string; mode?: 'addToList' };
+  EditMasterItem: { itemId?: string; variantIndex?: number; returnTo?: string; listId?: string; mode?: 'addToList'; initialName?: string };
   PriceHistory: { masterItemId: string; itemName: string };
-  History: undefined;
+  History: { listId: string; listName: string } | undefined;
   SessionDetails: { sessionId: string };
+  SelectMasterItem: { listId: string };
 };
