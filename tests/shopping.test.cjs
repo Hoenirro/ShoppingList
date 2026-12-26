@@ -235,7 +235,7 @@ test('legacy unbranded products show as Generic without renaming store brands', 
 });
 
 // Exercise the rendered controls without loading a native Android runtime.
-test('checked items expose price, edit and brand controls in both layouts', () => {
+test('checked items expose price, quantity, edit and brand controls in both layouts', () => {
   const react = require('react');
   const { ShoppingListRow } = load('components/ShoppingListRow', {
     react, 'react/jsx-runtime': require('react/jsx-runtime'),
@@ -250,8 +250,10 @@ test('checked items expose price, edit and brand controls in both layouts', () =
       const calls = [];
       const variants = [{ brand: 'no-brand', defaultPrice: 0 }];
       if (multiple) variants.push({ brand: 'Local', defaultPrice: 4 });
+      const purchase = { quantity: measure(0.5, 'kg'), total: 0 };
       const row = ShoppingListRow.type({
-        grid, item: { name: 'Tea', variantIndex: 0, brand: 'no-brand', lastPrice: 0 },
+        grid, item: { name: 'Loose leaf jasmine green tea', variantIndex: 0, brand: 'no-brand', lastPrice: 0, requested: measure(3) },
+        purchase, onQuantityChange: change => calls.push(change),
         isChecked: true, price: 0, theme: {}, c: {}, masterItem: { variants },
         onEditItem: () => calls.push('edit'), onPriceTap: () => calls.push('price'),
         onBrandTap: () => calls.push('brands'),
@@ -260,6 +262,7 @@ test('checked items expose price, edit and brand controls in both layouts', () =
       const controls = [];
       function collect(element) {
         if (!react.isValidElement(element)) return;
+        if (element.type === 'quantity') controls.push(element.props);
         if (!element.props.disabled && (element.props.onPress || element.props.onEdit)) controls.push(element.props);
         react.Children.forEach(element.props.children, collect);
       }
@@ -268,6 +271,11 @@ test('checked items expose price, edit and brand controls in both layouts', () =
       controls.find(control => control.accessibilityLabel?.startsWith('Edit price')).onPress();
       controls.find(control => control.accessibilityLabel?.includes('brand of')).onPress();
       assert.deepEqual(calls, multiple ? ['edit', 'price', 'brands'] : ['edit', 'price', 'edit']);
+      const quantity = controls.find(control => control.onChange);
+      assert.equal(quantity.compact, grid);
+      assert.equal(quantity.purchase, purchase);
+      quantity.onChange(1);
+      assert.equal(calls.at(-1), 1);
       assert.equal(controls.filter(control => control.accessibilityRole === 'checkbox').length, 1);
     }
   }
@@ -729,6 +737,13 @@ test('quantity editor supports steppers, measured purchases, clearing totals, in
   render().get('Cancel').onPress();
   assert.deepEqual(calls, []);
   open();
+  assert.equal(render().has('carton'), false);
+  render().get('More units').onPress();
+  assert.equal(render().get('Fewer units').accessibilityState.expanded, true);
+  render().get('carton').onPress();
+  assert.equal(render().get('More units').accessibilityState.expanded, false);
+  assert.equal(render().get('carton').accessibilityState.checked, true);
+  assert.deepEqual(calls, []);
   render().get('Quantity').onChangeText('0');
   assert.equal(render().get('Apply').disabled, true);
   render().get('kg').onPress();

@@ -15,8 +15,13 @@ const plurals: Partial<Record<Unit, string>> = {
   pc: 'pcs', cup: 'cups', bag: 'bags', box: 'boxes', bottle: 'bottles', carton: 'cartons',
   can: 'cans', pack: 'packs', bunch: 'bunches', clove: 'cloves', slice: 'slices', stick: 'sticks',
 };
+
+export function quantityUnit(q: Quantity) {
+  return q.value === 1 ? q.unit : plurals[q.unit] ?? q.unit;
+}
+
 export function quantityLabel(q: Quantity = ONE) {
-  return q.value + ' ' + (q.value === 1 ? q.unit : plurals[q.unit] ?? q.unit);
+  return q.value + ' ' + quantityUnit(q);
 }
 
 export function validQuantity(input: unknown): input is Quantity {
