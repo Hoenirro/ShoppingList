@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Alert,
   View,
   Text,
   StyleSheet,
@@ -8,17 +9,33 @@ import {
   StatusBar,
 } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
-import { AppTheme, makeCommonStyles, makeShadow, THEMES } from '../theme/theme';
+import {
+  type AppTheme, type CustomColors, colorChoices, customTheme,
+  makeCommonStyles, makeShadow, screenBackground, THEMES,
+} from '../theme/theme';
+
+const fields = [
+  { key: 'background', label: 'Background' },
+  { key: 'header', label: 'Top gradient' },
+  { key: 'accent', label: 'Buttons & highlights' },
+] as const;
 
 export default function ThemeScreen() {
-  const { theme, themeId, setThemeId } = useTheme();
+  const { theme, themeId, setThemeId, colors } = useTheme();
   const c = makeCommonStyles(theme);
+  const custom = customTheme(colors);
+  const editing = themeId === 'custom';
+  const select = (id: string, next = colors) => {
+    setThemeId(id, next).catch(() => {
+      Alert.alert('Could not save theme', 'Your changes may be lost when you close the app. Tap the theme to try again.');
+    });
+  };
 
   return (
-    <View style={[c.screen]}>
+    <View style={c.screen}>
       <StatusBar barStyle={theme.statusBarStyle} />
       <ScrollView contentContainerStyle={styles.scroll}>
-        <Text style={[c.sectionTitle, { marginHorizontal: 20, marginTop: 20 }]}>
+        <Text style={[c.sectionTitle, { marginHorizontal: 20, marginTop: 20, color: theme.text }]}>
           Choose a theme
         </Text>
 
@@ -28,17 +45,43 @@ export default function ThemeScreen() {
               key={t.id}
               t={t}
               selected={t.id === themeId}
-              onSelect={() => setThemeId(t.id)}
+              onSelect={() => select(t.id)}
             />
           ))}
         </View>
 
+        <View style={[styles.customPanel, { backgroundColor: theme.card, borderColor: editing ? theme.accent : 'transparent' }, makeShadow(theme)]}>
+          <TouchableOpacity accessibilityRole="radio" accessibilityState={{ checked: editing }}
+            accessibilityLabel="Custom theme" onPress={() => select('custom')} style={styles.customTitle}>
+            <View style={styles.colors}>
+              {[custom.headerBg, custom.bg, custom.accent].map((color, index) => (
+                <View key={index} style={[styles.dot, { backgroundColor: color, borderColor: theme.card }]} />
+              ))}
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.themeName, { color: theme.text }]}>Custom</Text>
+              <Text style={[styles.themeType, { color: theme.textMuted }]}>
+                {editing ? 'Changes save automatically' : 'Choose three colors'}
+              </Text>
+            </View>
+            {editing ? (
+              <View style={[styles.selectedBadge, { backgroundColor: theme.accent }]}>
+                <Text style={{ color: theme.accentText, fontWeight: '700' }}>✓</Text>
+              </View>
+            ) : <Text style={{ fontSize: 24, color: theme.text }}>›</Text>}
+          </TouchableOpacity>
+          {editing && fields.map(({ key, label }) => (
+            <ColorRow key={key} field={key} label={label} selected={colors[key]}
+              onChange={value => select('custom', { ...colors, [key]: value })} />
+          ))}
+        </View>
+
         {/* Preview panel */}
-        <View style={[styles.previewContainer, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-          <Text style={[styles.previewLabel, { color: theme.textSubtle }]}>PREVIEW</Text>
+        <View style={[styles.previewContainer, { backgroundColor: theme.surface }, c.panelBorder]}>
+          <Text style={[styles.previewLabel, { color: theme.textMuted }]}>PREVIEW</Text>
 
           {/* Simulated list item */}
-          <View style={[styles.previewItem, { backgroundColor: theme.card, borderColor: theme.border, ...makeShadow(theme, 'sm') }]}>
+          <View style={[styles.previewItem, c.panelBorder, { backgroundColor: theme.card, ...makeShadow(theme, 'sm') }]}>
             <View style={[styles.previewThumb, { backgroundColor: theme.chip }]}>
               <Text style={{ fontSize: 20 }}>🛒</Text>
             </View>
@@ -47,7 +90,7 @@ export default function ThemeScreen() {
               <Text style={[styles.previewItemSub, { color: theme.textMuted }]}>Organic Valley · Last: $4.99</Text>
             </View>
             <View style={[styles.previewCheck, { backgroundColor: theme.success }]}>
-              <Text style={{ color: '#fff', fontWeight: '700', fontSize: 13 }}>✓</Text>
+              <Text style={{ color: theme.successText, fontWeight: '700', fontSize: 13 }}>✓</Text>
             </View>
           </View>
 
@@ -80,37 +123,72 @@ export default function ThemeScreen() {
   );
 }
 
+function ColorRow({ field, label, selected, onChange }: {
+  field: keyof CustomColors;
+  label: string;
+  selected: string;
+  onChange: (color: string) => void;
+}) {
+  const { theme } = useTheme();
+  return (
+    <View style={styles.field}>
+      <View style={styles.fieldLabel}>
+        <Text style={{ color: theme.text, fontWeight: '600' }}>{label}</Text>
+        <Text style={{ color: theme.textMuted }}>{selected}</Text>
+      </View>
+      <View style={styles.palette}>
+        {colorChoices(field, theme.dark).map(({ name, color }) => (
+          <TouchableOpacity key={name} accessibilityRole="radio" accessibilityLabel={label + ', ' + name}
+            accessibilityState={{ checked: name === selected }} onPress={() => onChange(name)}
+            style={styles.swatchButton}>
+            <View style={[styles.ring, { borderColor: name === selected ? theme.text : 'transparent' }]}>
+              <View style={[styles.swatch, { backgroundColor: color, borderColor: theme.border }]} />
+            </View>
+          </TouchableOpacity>
+        ))}
+      </View>
+    </View>
+  );
+}
+
 function ThemeCard({ t, selected, onSelect }: { t: AppTheme; selected: boolean; onSelect: () => void }) {
   return (
     <TouchableOpacity
       style={[
         styles.card,
-        { backgroundColor: t.card, borderColor: selected ? t.accent : t.border },
+        { backgroundColor: t.card, borderColor: selected ? t.accent : 'transparent' },
         selected && { ...makeShadow(t, 'md') },
       ]}
       onPress={onSelect}
+      accessibilityRole="radio"
+      accessibilityState={{ checked: selected }}
+      accessibilityLabel={t.name + (t.dark ? ', dark theme' : ', light theme')}
       activeOpacity={0.8}
     >
-      {/* Swatch strip */}
-      <View style={styles.swatchRow}>
-        {[t.bg, t.accent, t.success, t.danger].map((color, i) => (
-          <View key={i} style={[styles.swatch, { backgroundColor: color }]} />
-        ))}
-      </View>
-
-      {/* Theme emoji + name */}
-      <View style={styles.cardBody}>
-        <Text style={styles.emoji}>{t.emoji}</Text>
-        <Text style={[styles.themeName, { color: t.text }]}>{t.name}</Text>
-        <Text style={[styles.themeType, { color: t.textMuted }]}>{t.dark ? 'Dark' : 'Light'}</Text>
-      </View>
-
-      {/* Selected check */}
-      {selected && (
-        <View style={[styles.selectedBadge, { backgroundColor: t.accent }]}>
-          <Text style={{ color: t.accentText, fontSize: 11, fontWeight: '700' }}>✓</Text>
+      <View style={[screenBackground(t), styles.sample]}>
+        <View style={[styles.sampleCard, { backgroundColor: t.card }, makeShadow(t)]}>
+          <Text allowFontScaling={false} style={styles.emoji}>{t.emoji}</Text>
+          <View style={styles.sampleLines}>
+            <View style={[styles.sampleLine, { backgroundColor: t.text }]} />
+            <View style={[styles.sampleLine, { backgroundColor: t.success, width: '60%' }]} />
+          </View>
+          <View style={[styles.sampleAction, { backgroundColor: t.accent }]}>
+            <Text allowFontScaling={false} style={{ color: t.accentText, fontWeight: '700' }}>+</Text>
+          </View>
         </View>
-      )}
+      </View>
+
+      <View style={styles.cardBody}>
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.themeName, { color: t.text }]}>{t.name}</Text>
+          <Text style={[styles.themeType, { color: t.textMuted }]}>{t.dark ? 'Dark' : 'Light'}</Text>
+        </View>
+        {selected && (
+          <View style={[styles.selectedBadge, { backgroundColor: t.accent }]}>
+            <Text allowFontScaling={false} style={{ color: t.accentText, fontSize: 13, fontWeight: '700' }}>✓</Text>
+          </View>
+        )}
+      </View>
     </TouchableOpacity>
   );
 }
@@ -124,31 +202,40 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     paddingHorizontal: 14,
     gap: 12,
-    marginBottom: 28,
+    justifyContent: 'space-between',
+    marginBottom: 12,
     marginTop: 4,
   },
   card: {
-    width: '46%',
+    flexBasis: '46%',
+    flexGrow: 1,
     borderRadius: 16,
     borderWidth: 2,
     overflow: 'hidden',
   },
-  swatchRow: {
+  sample: {
+    flex: 0,
+    height: 76,
+    paddingHorizontal: 10,
+    paddingTop: 22,
+  },
+  sampleCard: {
     flexDirection: 'row',
-    height: 10,
+    alignItems: 'center',
+    gap: 8,
+    padding: 9,
+    borderRadius: 10,
   },
-  swatch: {
-    flex: 1,
-  },
+  sampleLines: { flex: 1, gap: 6 },
+  sampleLine: { height: 4, borderRadius: 2 },
+  sampleAction: { width: 20, height: 20, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   cardBody: {
-    padding: 14,
-    paddingTop: 12,
-    alignItems: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    padding: 12,
   },
-  emoji: {
-    fontSize: 28,
-    marginBottom: 6,
-  },
+  emoji: { fontSize: 20 },
   themeName: {
     fontSize: 15,
     fontWeight: '700',
@@ -159,17 +246,24 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   selectedBadge: {
-    position: 'absolute',
-    top: 18,
-    right: 12,
     width: 22,
     height: 22,
     borderRadius: 11,
     justifyContent: 'center',
     alignItems: 'center',
   },
+  customPanel: { marginHorizontal: 14, borderRadius: 16, borderWidth: 2, paddingHorizontal: 12, marginBottom: 18 },
+  customTitle: { minHeight: 72, paddingVertical: 12, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  colors: { flexDirection: 'row', paddingLeft: 8 },
+  dot: { width: 28, height: 28, borderRadius: 14, borderWidth: 2, marginLeft: -8 },
+  field: { marginBottom: 12 },
+  fieldLabel: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: 6, marginBottom: 3 },
+  palette: { flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap' },
+  swatchButton: { flex: 1, minWidth: 42, height: 48, alignItems: 'center', justifyContent: 'center' },
+  ring: { width: 40, height: 40, borderRadius: 20, borderWidth: 2, justifyContent: 'center', alignItems: 'center' },
+  swatch: { width: 30, height: 30, borderRadius: 15, borderWidth: StyleSheet.hairlineWidth },
   previewContainer: {
-    marginHorizontal: 20,
+    marginHorizontal: 14,
     borderRadius: 16,
     padding: 18,
     borderWidth: 1,
@@ -213,6 +307,7 @@ const styles = StyleSheet.create({
   },
   previewChips: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 8,
   },
   previewChip: {

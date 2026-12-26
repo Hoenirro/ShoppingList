@@ -1,9 +1,12 @@
+import { brandLabel } from '../utils/brands';
+import { amount } from '../utils/trip';
 // screens/EditMasterItemScreen.tsx
 import React, { useState, useEffect } from 'react';
 import {
   View, Text, StyleSheet, TextInput, TouchableOpacity, Image,
-  Alert, ScrollView, StatusBar, Modal, FlatList,
+  Alert, ScrollView, StatusBar, Modal,
 } from 'react-native';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-aware-scroll-view';
 import { ShoppingListStorage } from '../utils/storage';
 import { MasterItem, BrandVariant } from '../types';
 import { useTheme } from '../theme/ThemeContext';
@@ -11,15 +14,24 @@ import { makeCommonStyles } from '../theme/theme';
 import { BUILT_IN_CATEGORIES, EMOJI_PALETTE, getCategoryEmoji } from '../utils/categories';
 
 export default function EditMasterItemScreen({ route, navigation }: any) {
-  const { itemId, returnTo, listId } = route.params || {};
+  const { itemId, returnTo, listId, initialName, mode, variantIndex } = route.params || {};
   const { theme } = useTheme();
   const c = makeCommonStyles(theme);
   const isEditing = !!itemId;
 
-  const [productName, setProductName] = useState('');
+  const [productName, setProductName] = useState<string>(initialName ?? '');
   const [category, setCategory] = useState<string | undefined>(undefined);
-  const [variants, setVariants] = useState<BrandVariant[]>([]);
+  const [variants, setVariants] = useState<BrandVariant[]>(() => {
+    if (isEditing) return [];
+    const now = Date.now();
+    return [{
+      brand: 'no-brand', defaultPrice: 0, averagePrice: 0, priceHistory: [],
+      createdAt: now, updatedAt: now,
+    }];
+  });
   const [selectedVariantIndex, setSelectedVariantIndex] = useState(0);
+  const [showBrandForm, setShowBrandForm] = useState(false);
+  const isNewBrand = selectedVariantIndex === variants.length;
   const [isSaving, setIsSaving] = useState(false);
   const [originalItem, setOriginalItem] = useState<MasterItem | null>(null);
   const [currentBrand, setCurrentBrand] = useState('');
@@ -41,7 +53,9 @@ export default function EditMasterItemScreen({ route, navigation }: any) {
   useEffect(() => {
     if (variants.length > 0 && selectedVariantIndex < variants.length) {
       const v = variants[selectedVariantIndex];
-      setCurrentBrand(v.brand); setCurrentPrice(v.defaultPrice.toString()); setCurrentImageUri(v.imageUri || '');
+      setCurrentBrand(v.brand === 'no-brand' ? '' : v.brand);
+      setCurrentPrice(v.defaultPrice.toString());
+      setCurrentImageUri(v.imageUri || '');
     } else { setCurrentBrand(''); setCurrentPrice(''); setCurrentImageUri(''); }
   }, [selectedVariantIndex, variants]);
 
@@ -53,51 +67,65 @@ export default function EditMasterItemScreen({ route, navigation }: any) {
       setProductName(item.name);
       setCategory(item.category);
       setVariants(item.variants || []);
-      setSelectedVariantIndex(item.defaultVariantIndex || 0);
+      setSelectedVariantIndex(item.variants[variantIndex] ? variantIndex : item.defaultVariantIndex || 0);
+      setShowBrandForm(true);
     }
   };
 
-  const handleAddVariant = () => {
-    if (!currentBrand.trim()) { Alert.alert('Error', 'Enter a brand name'); return; }
-    const priceNum = parseFloat(currentPrice);
-    if (isNaN(priceNum) || priceNum < 0) { Alert.alert('Error', 'Enter a valid price'); return; }
-    const now = Date.now();
-    setVariants([...variants, {
-      brand: currentBrand.trim(), defaultPrice: priceNum, averagePrice: priceNum,
-      priceHistory: [{ price: priceNum, date: now }],
-      imageUri: currentImageUri || undefined, createdAt: now, updatedAt: now,
-    }]);
-    setSelectedVariantIndex(variants.length);
-  };
-
-  const handleUpdateVariant = () => {
-    if (!currentBrand.trim()) { Alert.alert('Error', 'Enter a brand name'); return; }
-    const priceNum = parseFloat(currentPrice);
-    if (isNaN(priceNum) || priceNum < 0) { Alert.alert('Error', 'Enter a valid price'); return; }
-    const updated = [...variants];
-    const now = Date.now();
-    if (priceNum !== variants[selectedVariantIndex].defaultPrice) {
-      updated[selectedVariantIndex].priceHistory.push({ price: priceNum, date: now });
-      const total = updated[selectedVariantIndex].priceHistory.reduce((s, r) => s + r.price, 0);
-      updated[selectedVariantIndex].averagePrice = total / updated[selectedVariantIndex].priceHistory.length;
+  const withDraft = (): BrandVariant[] | undefined => {
+    if (!showBrandForm || (isNewBrand && !currentBrand.trim() && !currentPrice && !currentImageUri)) return variants;
+    const price = amount(currentPrice || '0');
+    if (price == null) {
+      Alert.alert('Invalid price', 'Enter zero or a positive price with up to two decimals.');
+      return;
     }
-    updated[selectedVariantIndex] = {
-      ...updated[selectedVariantIndex],
-      brand: currentBrand.trim(), defaultPrice: priceNum,
-      imageUri: currentImageUri || updated[selectedVariantIndex].imageUri, updatedAt: now,
+    const name = currentBrand.trim();
+    const brand = !name || name.toLowerCase() === 'generic' ? 'no-brand' : name;
+    if (variants.some((v, i) => i !== selectedVariantIndex && brandLabel(v.brand).toLowerCase() === brandLabel(brand).toLowerCase())) {
+      Alert.alert('Brand already exists', 'Choose the existing brand or enter another name.');
+      return;
+    }
+    const previous = variants[selectedVariantIndex];
+    if (previous && previous.brand === brand && previous.defaultPrice === price &&
+        (previous.imageUri ?? '') === currentImageUri) return variants;
+    const now = Date.now();
+    const history = [...(previous?.priceHistory ?? [])];
+    if (price !== previous?.defaultPrice && (previous || price > 0)) history.push({ price, date: now });
+    const next = [...variants];
+    next[selectedVariantIndex] = {
+      ...previous, brand, defaultPrice: price, priceHistory: history,
+      averagePrice: history.length ? history.reduce((sum, r) => sum + r.price, 0) / history.length : price,
+      imageUri: currentImageUri || undefined, createdAt: previous?.createdAt ?? now, updatedAt: now,
     };
-    setVariants(updated);
-    Alert.alert('Updated', 'Brand saved');
+    return next;
+  };
+
+  const applyBrand = () => {
+    const next = withDraft();
+    if (!next) return;
+    if (isNewBrand && next === variants) setSelectedVariantIndex(0);
+    setVariants(next);
+    setShowBrandForm(false);
+  };
+
+  const openBrand = (index: number) => {
+    if (showBrandForm && index === selectedVariantIndex) {
+      applyBrand();
+      return;
+    }
+    const next = withDraft();
+    if (!next) return;
+    setVariants(next);
+    setSelectedVariantIndex(index);
+    setShowBrandForm(true);
   };
 
   const handleDeleteVariant = () => {
     if (variants.length <= 1) { Alert.alert('Cannot Delete', 'Need at least one brand'); return; }
-    Alert.alert('Delete Brand', `Delete "${variants[selectedVariantIndex].brand}"?`, [
+    Alert.alert('Delete Brand', `Delete "${brandLabel(variants[selectedVariantIndex].brand)}"?`, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete', style: 'destructive', onPress: async () => {
-          if (variants[selectedVariantIndex].imageUri)
-            await ShoppingListStorage.deleteImageIfExists(variants[selectedVariantIndex].imageUri);
           setVariants(variants.filter((_, i) => i !== selectedVariantIndex));
           setSelectedVariantIndex(0);
         },
@@ -106,51 +134,51 @@ export default function EditMasterItemScreen({ route, navigation }: any) {
   };
 
   const handleSave = async () => {
-    if (isSaving) return;
+    if (isSaving || (isEditing && !originalItem)) return;
     if (!productName.trim()) { Alert.alert('Error', 'Enter a product name'); return; }
-    if (variants.length === 0) { Alert.alert('Error', 'Add at least one brand'); return; }
+    const finalVariants = withDraft();
+    if (!finalVariants?.length) return;
     setIsSaving(true);
     try {
       const now = Date.now();
+      const genericOnly = finalVariants.length === 1 && finalVariants[0].brand === 'no-brand' &&
+        !finalVariants[0].imageUri && finalVariants[0].defaultPrice === 0;
       if (isEditing && originalItem) {
         // ── Editing existing item ──────────────────────────────────────────
         await ShoppingListStorage.saveMasterItem({
           ...originalItem, name: productName.trim(), category,
-          variants, defaultVariantIndex: Math.min(selectedVariantIndex, variants.length - 1), updatedAt: now,
+          variants: finalVariants, defaultVariantIndex: Math.min(selectedVariantIndex, finalVariants.length - 1), updatedAt: now,
         });
+        if (listId && mode === 'addToList') {
+          await ShoppingListStorage.addMasterItemToList(listId, originalItem.id,
+            Math.min(selectedVariantIndex, finalVariants.length - 1));
+        }
       } else {
         // ── Creating new item: check for existing same name (case-insensitive) ──
         const allItems = await ShoppingListStorage.getAllMasterItems();
         const nameLower = productName.trim().toLowerCase();
         const existing = allItems.find(i => i.name.trim().toLowerCase() === nameLower);
 
-        if (existing) {
-          // Merge: only add brands that don't already exist
-          const newVariants = variants.filter(v =>
-            !existing.variants.some(ev => ev.brand.trim().toLowerCase() === v.brand.trim().toLowerCase())
-          );
-          if (newVariants.length === 0) {
-            Alert.alert(
-              'Already Exists',
-              `"${existing.name}" already has all those brands. Opening existing product.`,
-              [{ text: 'OK' }]
-            );
-            setIsSaving(false);
-            navigateBack();
-            return;
-          }
-          await ShoppingListStorage.saveMasterItem({
-            ...existing,
-            variants: [...existing.variants, ...newVariants],
-            category: category ?? existing.category,
-            updatedAt: now,
-          });
-          Alert.alert('Merged', `Added ${newVariants.length} new brand${newVariants.length > 1 ? 's' : ''} to "${existing.name}".`);
-        } else {
-          await ShoppingListStorage.saveMasterItem({
-            id: now.toString(), name: productName.trim(), category,
-            variants, defaultVariantIndex: 0, createdAt: now, updatedAt: now,
-          });
+        const selected = finalVariants[Math.min(selectedVariantIndex, finalVariants.length - 1)];
+        const product = existing ?? {
+          id: String(now), name: productName.trim(), category, variants: finalVariants,
+          defaultVariantIndex: Math.min(selectedVariantIndex, finalVariants.length - 1),
+          createdAt: now, updatedAt: now,
+        };
+        if (existing && !genericOnly) {
+          const additions = finalVariants.filter(v =>
+            !existing.variants.some(ev => ev.brand.toLowerCase() === v.brand.toLowerCase()));
+          product.variants = [...existing.variants, ...additions];
+          product.category = category ?? existing.category;
+          product.updatedAt = now;
+        }
+        if (!existing || !genericOnly) await ShoppingListStorage.saveMasterItem(product);
+        if (listId) {
+          const index = !genericOnly ? product.variants.findIndex(v => v.brand === selected.brand) : -1;
+          await ShoppingListStorage.addMasterItemToList(listId, product.id,
+            index < 0 ? product.defaultVariantIndex : index);
+        } else if (existing) {
+          Alert.alert('Existing product', `Kept the saved brands for ${product.name} and added any new ones.`);
         }
       }
       navigateBack();
@@ -186,17 +214,21 @@ export default function EditMasterItemScreen({ route, navigation }: any) {
     setCustomName('');
   };
 
-  const isNewBrand = selectedVariantIndex === variants.length;
-
   return (
-    <ScrollView style={c.screen} contentContainerStyle={styles.scroll}>
+    <KeyboardAwareScrollView
+        style={c.screen}
+        contentContainerStyle={styles.scroll}
+        enableOnAndroid
+        keyboardShouldPersistTaps="handled"
+        extraScrollHeight={24}
+      >
       <StatusBar barStyle={theme.statusBarStyle} backgroundColor={theme.headerBg} />
 
       {/* Product name */}
       <View style={styles.section}>
-        <Text style={c.label}>Product Name *</Text>
+        <Text style={[c.label, { color: theme.text }]}>Product Name *</Text>
         <TextInput
-          style={c.input} value={productName} onChangeText={setProductName}
+          maxLength={256} style={c.input} value={productName} onChangeText={setProductName}
           placeholder="e.g., Milk" placeholderTextColor={theme.placeholder}
         />
       </View>
@@ -205,7 +237,7 @@ export default function EditMasterItemScreen({ route, navigation }: any) {
       <View style={styles.section}>
         <Text style={c.label}>Category</Text>
         <TouchableOpacity
-          style={[styles.categoryBtn, { backgroundColor: theme.chip, borderColor: theme.border }]}
+          style={[styles.categoryBtn, { backgroundColor: theme.chip }, c.panelBorder]}
           onPress={() => { setCustomMode(false); setCategoryModalVisible(true); }}
         >
           <Text style={{ fontSize: 20, marginRight: 8 }}>
@@ -225,26 +257,37 @@ export default function EditMasterItemScreen({ route, navigation }: any) {
         </TouchableOpacity>
       </View>
 
-      <Text style={c.sectionTitle}>Brands</Text>
-
-      {/* Brand tabs */}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.tabsScroll} contentContainerStyle={styles.tabs}>
-        {variants.map((v, i) => (
-          <TouchableOpacity key={i} style={[c.chip, i === selectedVariantIndex && c.chipSelected]} onPress={() => setSelectedVariantIndex(i)}>
-            <Text style={[c.chipText, i === selectedVariantIndex && c.chipTextSelected]}>{v.brand}</Text>
+      <Text style={c.label}>Brand (optional)</Text>
+      <View style={styles.tabs}>
+        {variants.map((v, i) => {
+          const selected = i === selectedVariantIndex;
+          return (
+            <TouchableOpacity key={i}
+              accessibilityRole="button"
+              accessibilityLabel={`Edit ${brandLabel(v.brand)} brand, price and photo`}
+              accessibilityState={{ expanded: selected && showBrandForm }}
+              style={[c.chip, styles.brandTab, selected && c.chipSelected]}
+              onPress={() => openBrand(i)}
+            >
+              <Text style={[c.chipText, selected && c.chipTextSelected]}>{brandLabel(v.brand)}  ✎</Text>
+            </TouchableOpacity>
+          );
+        })}
+        {(showBrandForm || variants.length > 1) && !isNewBrand && (
+          <TouchableOpacity style={[c.chip, styles.brandTab]} onPress={() => openBrand(variants.length)}>
+            <Text style={[c.chipText, { color: theme.accent }]}>＋ Add brand</Text>
           </TouchableOpacity>
-        ))}
-        <TouchableOpacity
-          style={[c.chip, { backgroundColor: theme.success + '22', borderWidth: 1, borderColor: theme.success + '55' }, isNewBrand && c.chipSelected]}
-          onPress={() => setSelectedVariantIndex(variants.length)}
-        >
-          <Text style={[c.chipText, { color: theme.success }, isNewBrand && c.chipTextSelected]}>+ Add Brand</Text>
-        </TouchableOpacity>
-      </ScrollView>
+        )}
+      </View>
+      {!showBrandForm && (
+        <Text style={[styles.brandHint, { color: theme.textMuted }]}>
+          Tap a brand to add a photo, set a price or change the brand.
+        </Text>
+      )}
 
       {/* Brand form */}
-      <View style={[styles.brandForm, { backgroundColor: theme.card, borderColor: theme.border }]}>
-        <TouchableOpacity style={styles.photoBtn} onPress={async () => {
+      {showBrandForm && <View style={[styles.brandForm, { backgroundColor: theme.card }, c.panelBorder]}>
+        <TouchableOpacity accessibilityLabel={currentImageUri ? "Replace photo" : "Add photo"} style={styles.photoBtn} onPress={async () => {
           const uri = await ShoppingListStorage.pickImage();
           if (uri) { const saved = await ShoppingListStorage.saveImage(uri, 'product'); setCurrentImageUri(saved); }
         }}>
@@ -260,38 +303,38 @@ export default function EditMasterItemScreen({ route, navigation }: any) {
         </TouchableOpacity>
 
         <View style={styles.section}>
-          <Text style={c.label}>Brand Name *</Text>
-          <TextInput style={c.input} value={currentBrand} onChangeText={setCurrentBrand}
-            placeholder="e.g., Organic Valley" placeholderTextColor={theme.placeholder} />
+          <Text style={c.label}>Brand name</Text>
+          <TextInput maxLength={256} style={c.input} value={currentBrand} onChangeText={setCurrentBrand}
+            placeholder={isNewBrand ? "Brand name" : "Generic"} placeholderTextColor={theme.placeholder} />
         </View>
         <View style={styles.section}>
-          <Text style={c.label}>Price *</Text>
-          <TextInput style={c.input} value={currentPrice} onChangeText={setCurrentPrice}
+          <Text style={c.label}>Price (optional)</Text>
+          <TextInput style={c.input} value={currentPrice} selectTextOnFocus onChangeText={setCurrentPrice}
             placeholder="0.00" placeholderTextColor={theme.placeholder} keyboardType="decimal-pad" />
         </View>
 
         {isNewBrand ? (
-          <TouchableOpacity style={[c.primaryButton, { backgroundColor: theme.success }]} onPress={handleAddVariant}>
-            <Text style={c.primaryButtonText}>Add Brand</Text>
+          <TouchableOpacity style={[c.primaryButton, { backgroundColor: theme.success }]} onPress={applyBrand}>
+            <Text style={c.primaryButtonText}>Add brand</Text>
           </TouchableOpacity>
         ) : (
           <View style={styles.variantBtns}>
-            <TouchableOpacity style={[c.primaryButton, { flex: 1 }]} onPress={handleUpdateVariant}>
-              <Text style={c.primaryButtonText}>Update</Text>
+            <TouchableOpacity style={[c.primaryButton, { flex: 1 }]} onPress={applyBrand}>
+              <Text style={c.primaryButtonText}>Apply</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={[c.dangerButton, { flex: 1 }]} onPress={handleDeleteVariant}>
+            {variants.length > 1 && <TouchableOpacity style={[c.dangerButton, { flex: 1 }]} onPress={handleDeleteVariant}>
               <Text style={c.dangerButtonText}>Delete</Text>
-            </TouchableOpacity>
+            </TouchableOpacity>}
           </View>
         )}
-      </View>
+      </View>}
 
       <TouchableOpacity
         style={[c.primaryButton, { marginTop: 8 }, isSaving && { opacity: 0.5 }]}
         onPress={handleSave} disabled={isSaving}
       >
         <Text style={c.primaryButtonText}>
-          {isSaving ? 'Saving…' : isEditing ? 'Update Product' : 'Create Product'}
+          {isSaving ? 'Saving…' : mode === 'addToList' ? 'Save and add to list' : isEditing ? 'Update Product' : listId ? 'Add to list' : 'Create Product'}
         </Text>
       </TouchableOpacity>
 
@@ -326,7 +369,7 @@ export default function EditMasterItemScreen({ route, navigation }: any) {
 
                   {/* Custom option */}
                   <TouchableOpacity
-                    style={[styles.customBtn, { backgroundColor: theme.chip, borderColor: theme.border }]}
+                    style={[styles.customBtn, { backgroundColor: theme.chip }, c.panelBorder]}
                     onPress={() => setCustomMode(true)}
                   >
                     <Text style={{ fontSize: 20, marginRight: 8 }}>✏️</Text>
@@ -340,7 +383,7 @@ export default function EditMasterItemScreen({ route, navigation }: any) {
               </>
             ) : (
               /* Custom category creator */
-              <>
+              <ScrollView keyboardShouldPersistTaps="handled">
                 <TouchableOpacity onPress={() => setCustomMode(false)} style={styles.backBtn}>
                   <Text style={[styles.backBtnText, { color: theme.accent }]}>← Back</Text>
                 </TouchableOpacity>
@@ -349,27 +392,20 @@ export default function EditMasterItemScreen({ route, navigation }: any) {
                 <Text style={c.label}>Name</Text>
                 <TextInput
                   style={[c.input, { marginBottom: 16 }]}
-                  value={customName} onChangeText={setCustomName}
+                  onSubmitEditing={handleSaveCustom} value={customName} onChangeText={setCustomName}
                   placeholder="e.g., Spices" placeholderTextColor={theme.placeholder}
                   autoFocus
                 />
 
                 <Text style={c.label}>Pick an emoji</Text>
-                <View style={{ height: 200, marginBottom: 16 }}>
-                  <FlatList
-                    data={EMOJI_PALETTE}
-                    numColumns={8}
-                    keyExtractor={(e, i) => `${e}_${i}`}
-                    renderItem={({ item: emoji }) => (
-                      <TouchableOpacity
-                        style={[styles.emojiCell, customEmoji === emoji && { backgroundColor: theme.chipSelected, borderRadius: 8 }]}
-                        onPress={() => setCustomEmoji(emoji)}
-                      >
-                        <Text style={{ fontSize: 24 }}>{emoji}</Text>
-                      </TouchableOpacity>
-                    )}
-                    showsVerticalScrollIndicator={false}
-                  />
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginBottom: 16 }}>
+                  {EMOJI_PALETTE.map((emoji, i) => (
+                    <TouchableOpacity key={i}
+                      style={[styles.emojiCell, customEmoji === emoji && { backgroundColor: theme.chipSelected, borderRadius: 8 }]}
+                      onPress={() => setCustomEmoji(emoji)}>
+                      <Text style={{ fontSize: 22 }}>{emoji}</Text>
+                    </TouchableOpacity>
+                  ))}
                 </View>
 
                 <View style={{ flexDirection: 'row', gap: 10 }}>
@@ -380,12 +416,12 @@ export default function EditMasterItemScreen({ route, navigation }: any) {
                     <Text style={c.primaryButtonText}>{customEmoji} Save</Text>
                   </TouchableOpacity>
                 </View>
-              </>
+              </ScrollView>
             )}
           </View>
         </View>
       </Modal>
-    </ScrollView>
+    </KeyboardAwareScrollView>
   );
 }
 
@@ -399,8 +435,9 @@ const styles = StyleSheet.create({
   categoryBtnText: { flex: 1, fontSize: 15 },
   clearCategory: { padding: 4 },
   clearCategoryText: { fontSize: 14 },
-  tabsScroll: { marginBottom: 14 },
-  tabs: { flexDirection: 'row', gap: 8, paddingRight: 16 },
+  tabs: { flexDirection: 'row', flexWrap: 'wrap', rowGap: 8, marginBottom: 10 },
+  brandTab: { minHeight: 44, maxWidth: '100%', justifyContent: 'center' },
+  brandHint: { fontSize: 14, lineHeight: 20, marginBottom: 12 },
   brandForm: { borderRadius: 14, padding: 16, marginBottom: 16, borderWidth: 1 },
   photoBtn: { alignItems: 'center', marginBottom: 16 },
   photo: { width: 100, height: 100, borderRadius: 12 },
@@ -418,5 +455,5 @@ const styles = StyleSheet.create({
   customBtnText: { fontSize: 15, fontWeight: '600' },
   backBtn: { marginBottom: 8 },
   backBtnText: { fontSize: 15, fontWeight: '600' },
-  emojiCell: { width: '12.5%', aspectRatio: 1, justifyContent: 'center', alignItems: 'center' },
+  emojiCell: { width: 42, height: 42, justifyContent: 'center', alignItems: 'center' },
 });

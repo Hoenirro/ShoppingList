@@ -1,43 +1,28 @@
-// hooks/useItemMovement.ts
-import { useState, useCallback } from 'react';
-import { Animated, LayoutAnimation } from 'react-native';
-
-const ITEM_MOVE_ANIMATION = {
-  duration: 300,
-  create: {
-    type: LayoutAnimation.Types.easeInEaseOut,
-    property: LayoutAnimation.Properties.opacity,
-  },
-  update: {
-    type: LayoutAnimation.Types.easeInEaseOut,
-  },
-  delete: {
-    type: LayoutAnimation.Types.easeInEaseOut,
-    property: LayoutAnimation.Properties.opacity,
-  },
-};
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AccessibilityInfo, Animated, LayoutAnimation } from 'react-native';
 
 export const useItemMovement = () => {
-  const [movingItems, setMovingItems] = useState<{ [key: string]: Animated.Value }>({});
+  const [movingItems, setMovingItems] = useState<Record<string, Animated.Value>>({});
+  const reduceMotion = useRef(false);
+
+  useEffect(() => {
+    const update = (enabled: boolean) => { reduceMotion.current = enabled; };
+    AccessibilityInfo.isReduceMotionEnabled().then(update);
+    const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', update);
+    return () => sub.remove();
+  }, []);
 
   const animateMovement = useCallback((key: string) => {
-    const moveAnim = new Animated.Value(0);
-    setMovingItems(prev => ({ ...prev, [key]: moveAnim }));
-
-    return new Promise<void>((resolve) => {
-      Animated.timing(moveAnim, {
-        toValue: 1,
-        duration: 250,
-        useNativeDriver: true,
-      }).start(() => {
-        resolve();
-        setTimeout(() => {
-          setMovingItems(prev => {
-            const newMoving = { ...prev };
-            delete newMoving[key];
-            return newMoving;
-          });
-        }, 100); 
+    if (reduceMotion.current) return;
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    const progress = new Animated.Value(0);
+    setMovingItems(prev => ({ ...prev, [key]: progress }));
+    Animated.timing(progress, { toValue: 1, duration: 230, useNativeDriver: true }).start(() => {
+      setMovingItems(prev => {
+        if (prev[key] !== progress) return prev;
+        const next = { ...prev };
+        delete next[key];
+        return next;
       });
     });
   }, []);

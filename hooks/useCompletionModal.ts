@@ -1,3 +1,4 @@
+import { tripTotals } from '../utils/trip';
 // hooks/useCompletionModal.ts
 import { useState, useCallback, useMemo } from 'react';
 import { ShoppingList, ShoppingListItem } from '../types';
@@ -14,31 +15,16 @@ export const useCompletionModal = (
   const [actualPaid, setActualPaid] = useState('');
   const [editingActual, setEditingActual] = useState(false);
 
-  const calculateTotals = useCallback(() => {
-    if (!list) return { estimated: 0, actual: 0 };
-    
-    let estimated = 0;
-    let actual = 0;
-    
-    list.items.forEach(item => {
-      const key = getItemKey(item);
-      const price = itemPrices[key] ?? item.lastPrice;
-      estimated += price;
-      if (checkedItems[key]?.checked) actual += price;
-    });
-    
-    return { estimated, actual };
-  }, [list, itemPrices, checkedItems, getItemKey]);
-
   const openModal = useCallback(() => {
-    const { estimated, actual } = calculateTotals();
+    const { estimated, actual } = tripTotals(list?.items ?? [], checkedItems, itemPrices);
     setEstimatedTotal(estimated);
     setActualTotal(actual);
     setActualPaid(actual.toFixed(2));
     setCompletionModalVisible(true);
-  }, [calculateTotals]);
+  }, [list, checkedItems, itemPrices]);
 
   const closeModal = useCallback(() => {
+    setEditingActual(false);
     setCompletionModalVisible(false);
   }, []);
 

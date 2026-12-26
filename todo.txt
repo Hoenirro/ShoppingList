@@ -17,3 +17,6 @@ rm -rf android
 npx expo prebuild --clean
 # Build fresh
 eas build -p android --profile preview
+# Launch from pc
+npx expo start
+npx expo start --clear

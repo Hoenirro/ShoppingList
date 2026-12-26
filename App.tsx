@@ -1,11 +1,14 @@
+import { useShoplistInbox } from './hooks/useShoplistInbox';
+import { AdsProvider } from './components/Ads';
 import { StatusBar } from 'expo-status-bar';
 import { NavigationContainer, DefaultTheme } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { View, ActivityIndicator } from 'react-native';
+import { View, ActivityIndicator, Button, Text, Image } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ShoppingListStorage } from './utils/storage';
 import { ThemeProvider, useTheme } from './theme/ThemeContext';
+import { screenBackground } from './theme/theme';
 
 import WelcomeScreen from './screens/WelcomeScreen';
 import ShoppingListScreen from './screens/ShoppingListScreen';
@@ -32,11 +35,10 @@ class NavigationErrorBoundary extends React.Component<{ children: React.ReactNod
   componentDidCatch(error: any) { console.warn('NavigationErrorBoundary caught:', error); }
   render() {
     if (this.state.hasError) {
-      // Reset error state after a tick so the navigator can remount cleanly
-      setTimeout(() => this.setState({ hasError: false }), 100);
       return (
-        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#F2F7F4' }}>
-          <ActivityIndicator size="large" color="#2E9E60" />
+        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+          <Text>We couldn’t display this screen.</Text>
+          <Button title="Reopen my lists" onPress={() => this.setState({ hasError: false })} />
         </View>
       );
     }
@@ -50,6 +52,7 @@ function AppNavigator() {
   // Make react-navigation background match the active theme
   const navTheme = {
     ...DefaultTheme,
+    dark: theme.dark,
     colors: {
       ...DefaultTheme.colors,
       background: theme.bg,
@@ -68,6 +71,12 @@ function AppNavigator() {
   };
 
   const navRef = useRef<any>(null);
+
+  const [ready, setReady] = useState(false);
+  const openImported = useCallback((listId: string) => {
+    navRef.current?.navigate('ShoppingList', { listId });
+  }, []);
+  useShoplistInbox(ready, openImported);
 
   const handleStateChange = useCallback(() => {
     if (!navRef.current) return;
@@ -89,9 +98,24 @@ function AppNavigator() {
   }, []);
 
   return (
-    <NavigationContainer theme={navTheme} ref={navRef} onStateChange={handleStateChange}>
-      <Stack.Navigator initialRouteName="Welcome" screenOptions={headerOptions}>
-        <Stack.Screen name="Welcome" component={WelcomeScreen} options={{ title: 'My Lists', headerLargeTitle: true }} />
+    <NavigationContainer onReady={() => setReady(true)} theme={navTheme} ref={navRef} onStateChange={handleStateChange}>
+      <Stack.Navigator initialRouteName="Welcome" screenOptions={headerOptions}
+        screenLayout={({ children }) => <View style={screenBackground(theme)}>{children}</View>}>
+        <Stack.Screen name="Welcome" component={WelcomeScreen} options={{
+          title: 'My Lists',
+          headerTitle: () => (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              {/* The launcher image has a quarter-width safe margin on all sides. */}
+              <View style={{ width: 38, height: 38, borderRadius: 9, overflow: 'hidden' }}>
+                <Image source={require('./assets/icon.png')} accessible={false}
+                  style={{ width: 78, height: 78, margin: -20 }} />
+              </View>
+              <Text accessibilityRole="header" style={{ color: theme.headerText, fontSize: 21, fontWeight: '700' }}>
+                My Lists
+              </Text>
+            </View>
+          ),
+        }} />
         <Stack.Screen name="ItemManager" component={ItemManagerScreen} options={{ title: 'Manage Products' }} getId={() => 'ItemManager'} />
         <Stack.Screen name="History" component={HistoryScreen} options={{ title: 'Shopping History' }} getId={() => 'History'} />
         <Stack.Screen name="SessionDetails" component={SessionDetailsScreen} options={{ title: 'Trip Details' }} />
@@ -125,23 +149,26 @@ export default function App() {
     prepare();
   }, []);
 
-  if (!isReady) {
-    return (
-      <SafeAreaProvider>
-        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#F2F7F4' }}>
-          <ActivityIndicator size="large" color="#2E9E60" />
-        </View>
-      </SafeAreaProvider>
-    );
-  }
-
   return (
     <SafeAreaProvider>
       <NavigationErrorBoundary>
         <ThemeProvider>
-          <AppNavigator />
+          <AppContent initialized={isReady} />
         </ThemeProvider>
       </NavigationErrorBoundary>
     </SafeAreaProvider>
   );
+}
+
+function AppContent({ initialized }: { initialized: boolean }) {
+  const { theme, ready } = useTheme();
+  if (!initialized || !ready) {
+    return (
+      <View style={[screenBackground(theme), { justifyContent: 'center', alignItems: 'center' }]}>
+        <StatusBar style={theme.dark ? 'light' : 'dark'} />
+        <ActivityIndicator size="large" color={theme.accent} />
+      </View>
+    );
+  }
+  return <AdsProvider><AppNavigator /></AdsProvider>;
 }

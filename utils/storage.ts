@@ -114,7 +114,7 @@ export class ShoppingListStorage {
       createdAt: now,
       updatedAt: now,
       items: parsed.list.items.map((item: any): ShoppingListItem => {
-        const key = `${item.name.trim()}__${item.brand.trim()}`;
+        const key = JSON.stringify([item.name.trim(), item.brand.trim()]);
         const resolved = masterItemMap.get(key);
         return {
           masterItemId: resolved?.masterItemId ?? item.masterItemId,
@@ -227,7 +227,7 @@ export class ShoppingListStorage {
     for (const imported of importedItems) {
       const nameKey = imported.name.trim().toLowerCase();
       const brandKey = imported.brand.trim().toLowerCase();
-      const mapKey = `${imported.name.trim()}__${imported.brand.trim()}`;
+      const mapKey = JSON.stringify([imported.name.trim(), imported.brand.trim()]);
 
       const existingItem = updatedItems.find(i => i.name.trim().toLowerCase() === nameKey);
 
@@ -298,18 +298,61 @@ export class ShoppingListStorage {
     } catch (error) { console.error('Error getting lists:', error); return []; }
   }
 
-  static async addMasterItemToList(listId: string, masterItemId: string, variantIndex: number = 0): Promise<void> {
-    const lists = await this.getAllLists();
-    const list = lists.find(l => l.id === listId);
-    if (!list) return;
+  // Queue read-modify-write operations so fast taps cannot overwrite each other.
+  private static edits: Promise<void> = Promise.resolve();
 
-    if (list.items.some(i => i.masterItemId === masterItemId)) return;
+  private static editList<T>(edit: () => Promise<T>) {
+    const result = this.edits.then(edit);
+    this.edits = result.then(() => {}, () => {});
+    return result;
+  }
 
-    const masterItems = await this.getAllMasterItems();
-    const masterItem = masterItems.find(i => i.id === masterItemId);
-    if (!masterItem) return;
+  static async getList(listId: string): Promise<ShoppingList> {
+    const file = new FileSystem.File(LISTS_DIR, `${listId}.json`);
+    return JSON.parse(await file.text());
+  }
 
-    const variant = masterItem.variants[variantIndex] || masterItem.variants[0];
+  static removeFromList(listId: string, masterItemId: string) {
+    return this.editList(async () => {
+      const list = await this.getList(listId);
+      list.items = list.items.filter(i => i.masterItemId !== masterItemId);
+      await this.saveList({ ...list, updatedAt: Date.now() });
+    });
+  }
+
+  static quickAdd(listId: string, query: string) {
+    return this.editList(async () => {
+      const name = query.trim();
+      if (!name) throw new Error('Missing product name');
+      const catalog = await this.getAllMasterItems();
+      let product = catalog.find(m => m.name.trim().toLowerCase() === name.toLowerCase());
+      if (!product) {
+        const now = Date.now();
+        product = {
+          id: `${now}_${Math.random().toString(36).slice(2)}`,
+          name, createdAt: now, updatedAt: now, defaultVariantIndex: 0,
+          variants: [{ brand: 'no-brand', defaultPrice: 0, averagePrice: 0,
+            priceHistory: [], createdAt: now, updatedAt: now }],
+        };
+        await this.saveMasterItem(product);
+      }
+      return this.appendProduct(listId, product, product.defaultVariantIndex);
+    });
+  }
+
+  static addMasterItemToList(listId: string, masterItemId: string, variantIndex = 0) {
+    return this.editList(async () => {
+      const file = new FileSystem.File(MASTER_ITEMS_DIR, `${masterItemId}.json`);
+      return this.appendProduct(listId, JSON.parse(await file.text()), variantIndex);
+    });
+  }
+
+  private static async appendProduct(listId: string, masterItem: MasterItem, index: number) {
+    const list = await this.getList(listId);
+    const masterItemId = masterItem.id;
+    if (list.items.some(i => i.masterItemId === masterItemId)) return false;
+    const variantIndex = masterItem.variants[index] ? index : 0;
+    const variant = masterItem.variants[variantIndex];
     const newItem: ShoppingListItem = {
       masterItemId,
       variantIndex,
@@ -323,6 +366,7 @@ export class ShoppingListStorage {
       addedAt: Date.now(),
     };
     await this.saveList({ ...list, items: [...list.items, newItem], updatedAt: Date.now() });
+    return true;
   }
 
   static async saveList(list: ShoppingList): Promise<void> {
@@ -347,13 +391,7 @@ export class ShoppingListStorage {
 
   static async deleteList(listId: string): Promise<void> {
     try {
-      const lists = await this.getAllLists();
-      const list = lists.find(l => l.id === listId);
-      if (list) {
-        for (const item of list.items) {
-          if (item.imageUri) await this.deleteImageIfExists(item.imageUri);
-        }
-      }
+      // Images can still belong to other lists and the catalog.
       const file = new FileSystem.File(LISTS_DIR, `${listId}.json`);
       if (file.exists) file.delete();
     } catch (error) { console.error('Error deleting list:', error); }
@@ -407,7 +445,7 @@ export class ShoppingListStorage {
       const file = activeSessionFile(listId);
       if (!file.exists) return null;
       return JSON.parse(await file.text());
-    } catch { return null; }
+    } catch { throw new Error("Could not read active trip"); }
   }
 
   static async getAllActiveSessions(): Promise<ActiveSession[]> {
@@ -431,12 +469,11 @@ export class ShoppingListStorage {
     try {
       const file = activeSessionFile(listId);
       if (file.exists) file.delete();
-    } catch (error) { console.error('Error clearing active session:', error); }
+    } catch (error) { throw error; }
   }
 
   static async isListActivelyBeingShopped(listId: string): Promise<boolean> {
-    const session = await this.getActiveSession(listId);
-    return session !== null;
+    return activeSessionFile(listId).exists;
   }
 
   // ============= PRICE HISTORY =============
@@ -447,50 +484,26 @@ export class ShoppingListStorage {
     price: number,
     listId?: string,
     listName?: string,
+    receiptImageUri?: string,
   ): Promise<void> {
     try {
-      const items = await this.getAllMasterItems();
-      const item = items.find(i => i.id === masterItemId);
-      if (!item || !item.variants[variantIndex]) return;
+      const file = new FileSystem.File(MASTER_ITEMS_DIR, `${masterItemId}.json`);
+      if (!file.exists) return;
+      const item: MasterItem = JSON.parse(await file.text());
+      if (!item.variants[variantIndex]) return;
       const variant = item.variants[variantIndex];
-      const record: PriceRecord = { price, date: Date.now(), listId, listName };
+      const record: PriceRecord = { price, date: Date.now(), listId, listName, receiptImageUri };
       if (!variant.priceHistory) variant.priceHistory = [];
-      variant.priceHistory.push(record);
+      const index = listId ? variant.priceHistory.findIndex(r => r.listId === listId) : -1;
+      if (index < 0) variant.priceHistory.push(record);
+      else variant.priceHistory[index] = record;
       const total = variant.priceHistory.reduce((s, r) => s + r.price, 0);
       variant.averagePrice = total / variant.priceHistory.length;
       variant.defaultPrice = price;
       variant.updatedAt = Date.now();
       item.updatedAt = Date.now();
       await this.saveMasterItem(item);
-    } catch (error) { console.error('Error adding price to history:', error); }
-  }
-
-  static async updateLatestPriceHistorySessionId(
-    masterItemId: string,
-    variantIndex: number,
-    sessionId: string,
-    receiptImageUri?: string,
-  ): Promise<void> {
-    try {
-      const items = await this.getAllMasterItems();
-      const item = items.find(i => i.id === masterItemId);
-      if (!item) return;
-
-      const variant = item.variants[variantIndex];
-      if (!variant || !variant.priceHistory?.length) return;
-
-      // The latest record is the one we just added during this shopping trip —
-      // it has no listId yet, so we stamp it with the session ID now
-      const latest = variant.priceHistory[variant.priceHistory.length - 1];
-      if (!latest.listId) {
-        latest.listId = sessionId;
-        if (receiptImageUri) latest.receiptImageUri = receiptImageUri;
-        item.updatedAt = Date.now();
-        await this.saveMasterItem(item);
-      }
-    } catch (error) {
-      console.error('Error updating price history session ID:', error);
-    }
+    } catch (error) { throw error; }
   }
 
   // ============= MIGRATION =============
@@ -498,11 +511,11 @@ export class ShoppingListStorage {
   static async migrateExistingItems(): Promise<void> {
     try {
       const items = await this.getAllMasterItems();
-      let needsSave = false;
       for (const item of items) {
+        let needsSave = false;
         for (const variant of item.variants) {
           if (!variant.priceHistory) { variant.priceHistory = []; needsSave = true; }
-          if (!variant.averagePrice) {
+          if (variant.averagePrice == null) {
             variant.averagePrice = variant.priceHistory.length
               ? variant.priceHistory.reduce((s, r) => s + r.price, 0) / variant.priceHistory.length
               : variant.defaultPrice;
@@ -554,28 +567,25 @@ export class ShoppingListStorage {
     return null;
   }
 
-  public static async deleteImageIfExists(uri: string): Promise<void> {
-    try {
-      const file = new FileSystem.File(uri);
-      if (file.exists) file.delete();
-    } catch { /* non-critical */ }
-  }
-
   static async cleanupOrphanedImages(): Promise<void> {
-    try {
-      const [lists, masterItems] = await Promise.all([this.getAllLists(), this.getAllMasterItems()]);
-      const usedUris = new Set<string>();
-      lists.forEach(l => l.items.forEach(i => { if (i.imageUri) usedUris.add(i.imageUri); }));
-      masterItems.forEach(m => m.variants.forEach(v => { if (v.imageUri) usedUris.add(v.imageUri); }));
-      for (const dir of [PRODUCTS_IMAGES_DIR, RECEIPTS_IMAGES_DIR]) {
-        if (!dir.exists) continue;
-        const files = dir.list();
-        for (const file of files) {
-          if (file instanceof FileSystem.File && !usedUris.has(file.uri)) {
-            try { file.delete(); } catch { /* non-critical */ }
-          }
-        }
+    // Abort before deleting anything if any file fails to load.
+    const used = new Set<string>();
+    const remember = (_key: string, value: unknown) => {
+      if (typeof value === 'string' && value.startsWith('file:')) used.add(value);
+      return value;
+    };
+    for (const dir of [LISTS_DIR, MASTER_ITEMS_DIR, SESSIONS_DIR, Paths.document]) {
+      for (const file of dir.list()) {
+        if (!(file instanceof FileSystem.File) || !file.name.endsWith('.json')) continue;
+        if (dir.uri === Paths.document.uri && !file.name.startsWith('active_session')) continue;
+        JSON.parse(await file.text(), remember);
       }
-    } catch (error) { console.error('Error cleaning up images:', error); }
+    }
+    for (const dir of [PRODUCTS_IMAGES_DIR, RECEIPTS_IMAGES_DIR]) {
+      for (const file of dir.list()) {
+        if (file instanceof FileSystem.File && !used.has(file.uri) &&
+            file.modificationTime && file.modificationTime < Date.now() - 86400000) file.delete();
+      }
+    }
   }
 }

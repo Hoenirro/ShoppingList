@@ -1,12 +1,15 @@
 // screens/ItemManagerScreen.tsx
 import React, { useState, useCallback } from 'react';
-import { View, Text, StyleSheet, FlatList, TouchableOpacity, Image, Alert, TextInput, StatusBar } from 'react-native';
+import { View, Text, StyleSheet, FlatList, TouchableOpacity, Alert, TextInput, StatusBar } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { ShoppingListStorage } from '../utils/storage';
 import { MasterItem } from '../types';
 import { useTheme } from '../theme/ThemeContext';
 import { makeCommonStyles } from '../theme/theme';
-import { getCategoryEmoji } from '../utils/categories';
+import { ProductThumbnail } from '../components/ProductThumbnail';
+import { brandLabel } from '../utils/brands';
+
+import { ShoppingBanner } from '../components/Ads';
 
 export default function ItemManagerScreen({ navigation }: any) {
   const { theme } = useTheme();
@@ -30,28 +33,19 @@ export default function ItemManagerScreen({ navigation }: any) {
 
   const filteredItems = items.filter(item =>
     item.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    item.variants.some(v => v.brand.toLowerCase().includes(searchQuery.toLowerCase()))
+    item.variants.some(v => brandLabel(v.brand).toLowerCase().includes(searchQuery.toLowerCase()))
   );
 
   const renderItem = ({ item }: { item: MasterItem }) => {
     const defaultVariant = item.variants[item.defaultVariantIndex || 0];
     const lowestPrice = Math.min(...item.variants.map(v => v.defaultPrice || 0));
     const avgPrice = item.variants.reduce((s, v) => s + (v.averagePrice || 0), 0) / item.variants.length;
-    const fallback = getCategoryEmoji(item.category);
 
     return (
       <View style={[c.card, styles.itemRow]}>
-        <TouchableOpacity onPress={() => navigation.navigate('PriceHistory', { masterItemId: item.id, itemName: item.name })}>
-          {defaultVariant?.imageUri ? (
-            <Image source={{ uri: defaultVariant.imageUri }} style={c.thumbnail} />
-          ) : (
-            <View style={[c.thumbnail, c.placeholder]}>
-              <Text style={{ fontSize: 24 }}>{fallback}</Text>
-            </View>
-          )}
-        </TouchableOpacity>
-
-        <View style={{ flex: 1 }}>
+        <ProductThumbnail name={item.name} category={item.category} imageUri={defaultVariant?.imageUri}
+          onEdit={() => navigation.navigate('EditMasterItem', { itemId: item.id, returnTo: 'ItemManager' })} />
+        <View style={{ flex: 1, marginLeft: 12 }}>
           <Text style={[styles.itemName, { color: theme.text }]}>{item.name}</Text>
           <Text style={[styles.itemSub, { color: theme.textMuted }]}>
             {item.category ? `${item.category} · ` : ''}{item.variants.length} brand{item.variants.length !== 1 ? 's' : ''}
@@ -69,15 +63,10 @@ export default function ItemManagerScreen({ navigation }: any) {
         <View style={styles.actions}>
           <TouchableOpacity
             style={[styles.iconBtn, { backgroundColor: theme.success + '22' }]}
+            accessibilityLabel={`Price history for ${item.name}`}
             onPress={() => navigation.navigate('PriceHistory', { masterItemId: item.id, itemName: item.name })}
           >
             <Text style={{ fontSize: 14 }}>📊</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.iconBtn, { backgroundColor: theme.chip }]}
-            onPress={() => navigation.navigate('EditMasterItem', { itemId: item.id, returnTo: 'ItemManager' })}
-          >
-            <Text style={{ color: theme.textMuted, fontSize: 14 }}>✎</Text>
           </TouchableOpacity>
           <TouchableOpacity
             style={[styles.iconBtn, { backgroundColor: theme.danger + '22' }]}
@@ -93,7 +82,7 @@ export default function ItemManagerScreen({ navigation }: any) {
   return (
     <View style={c.screen}>
       <StatusBar barStyle={theme.statusBarStyle} backgroundColor={theme.headerBg} />
-      <View style={[styles.topBar, { backgroundColor: theme.surface, borderBottomColor: theme.divider }]}>
+      <View style={[styles.topBar, c.toolbar]}>
         <TextInput
           style={[c.input, { flex: 1, marginRight: 10 }]}
           placeholder="Search items or brands…"
@@ -103,16 +92,16 @@ export default function ItemManagerScreen({ navigation }: any) {
         />
         <TouchableOpacity
           style={[c.primaryButton, { paddingHorizontal: 16 }]}
-          onPress={() => navigation.navigate('EditMasterItem', { returnTo: 'ItemManager' })}
+          onPress={() => navigation.navigate('EditMasterItem', { returnTo: 'ItemManager', initialName: searchQuery.trim() })}
         >
           <Text style={c.primaryButtonText}>+ New</Text>
         </TouchableOpacity>
       </View>
-      <FlatList
+      <FlatList keyboardShouldPersistTaps="handled"
         data={filteredItems}
         keyExtractor={item => item.id}
         renderItem={renderItem}
-        contentContainerStyle={{ padding: 14, paddingBottom: 40 }}
+        contentContainerStyle={{ padding: 14, paddingBottom: 24 }}
         ListEmptyComponent={
           <View style={c.emptyContainer}>
             <Text style={{ fontSize: 48, marginBottom: 12 }}>📦</Text>
@@ -121,6 +110,7 @@ export default function ItemManagerScreen({ navigation }: any) {
           </View>
         }
       />
+      <ShoppingBanner />
     </View>
   );
 }
@@ -129,8 +119,8 @@ const styles = StyleSheet.create({
   topBar: { flexDirection: 'row', alignItems: 'center', padding: 14, borderBottomWidth: 1 },
   itemRow: { flexDirection: 'row', alignItems: 'center' },
   itemName: { fontSize: 15, fontWeight: '600', marginBottom: 2 },
-  itemSub: { fontSize: 12, marginBottom: 6 },
-  priceRow: { flexDirection: 'row', gap: 6 },
+  itemSub: { fontSize: 13, marginBottom: 6 },
+  priceRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   priceTag: { fontSize: 11, fontWeight: '600', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 },
   actions: { flexDirection: 'column', gap: 6, marginLeft: 8 },
   iconBtn: { width: 34, height: 34, borderRadius: 10, justifyContent: 'center', alignItems: 'center' },

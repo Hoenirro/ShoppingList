@@ -1,7 +1,8 @@
+import { amount } from '../utils/trip';
 // components/CompletionModal.tsx
 import React from 'react';
 import {
-  Modal, View, Text, TouchableOpacity, TextInput, Image,
+  Modal, ScrollView, View, Text, TouchableOpacity, TextInput, Image,
   KeyboardAvoidingView, Platform, StyleSheet
 } from 'react-native';
 
@@ -42,6 +43,7 @@ export const CompletionModal = ({
   onTakeReceiptPhoto,
   onSaveSession,
 }: CompletionModalProps) => {
+  const paid = amount(actualPaid) ?? actualTotal;
   return (
     <Modal
       animationType="slide"
@@ -54,75 +56,78 @@ export const CompletionModal = ({
         style={c.modalOverlay}
       >
         <View style={[c.modalCard, { maxHeight: '85%' }]}>
-          <Text style={c.modalTitle}>🛍️ Trip Summary</Text>
+          <ScrollView keyboardShouldPersistTaps="handled">
+            <Text style={c.modalTitle}>🛍️ Trip Summary</Text>
 
-          <View style={[styles.summaryBox, { backgroundColor: theme.chip, borderColor: theme.border }]}>
-            <View style={c.spaceBetween}>
-              <Text style={[styles.summaryLabel, { color: theme.textMuted }]}>Estimated</Text>
-              <Text style={[styles.summaryValue, { color: theme.text }]}>${(estimatedTotal || 0).toFixed(2)}</Text>
-            </View>
-            <View style={c.divider} />
-            <View style={c.spaceBetween}>
-              <Text style={[styles.summaryLabel, { color: theme.textMuted }]}>Actually paid</Text>
-              {editingActual ? (
-                <TextInput
-                  style={[styles.paidInput, { color: theme.accent, borderColor: theme.accent }]}
-                  value={actualPaid}
-                  onChangeText={onUpdateActualPaid}
-                  keyboardType="decimal-pad"
-                  autoFocus
-                  onBlur={onStopEditingActual}
-                />
-              ) : (
-                <TouchableOpacity onPress={onStartEditingActual}>
-                  <Text style={[styles.summaryValue, { color: theme.accent }]}>
-                    ${parseFloat(actualPaid || '0').toFixed(2)} ✎ no tax
-                  </Text>
-                </TouchableOpacity>
-              )}
-            </View>
-            <View style={c.divider} />
-            <View style={c.spaceBetween}>
-              <Text style={[styles.summaryLabel, { color: theme.textMuted }]}>Difference</Text>
-              <Text style={[styles.summaryValue, {
-                color: parseFloat(actualPaid || '0') <= estimatedTotal ? theme.success : theme.danger,
-              }]}>
-                {parseFloat(actualPaid || '0') <= estimatedTotal ? '−' : '+'}
-                ${Math.abs(estimatedTotal - parseFloat(actualPaid || '0')).toFixed(2)}
+            <View style={[styles.summaryBox, { backgroundColor: theme.chip }, c.panelBorder]}>
+              <View style={[c.spaceBetween, { flexWrap: 'wrap' }]}>
+                <Text style={[styles.summaryLabel, { color: theme.textMuted }]}>Estimated</Text>
+                <Text style={[styles.summaryValue, { color: theme.text }]}>${(estimatedTotal || 0).toFixed(2)}</Text>
+              </View>
+              <View style={c.divider} />
+              <View style={[c.spaceBetween, { flexWrap: 'wrap' }]}>
+                <Text style={[styles.summaryLabel, { color: theme.textMuted }]}>Actually paid</Text>
+                {editingActual ? (
+                  <TextInput
+                    style={[styles.paidInput, { color: theme.accent, borderColor: theme.accent }]}
+                    value={actualPaid}
+                    onChangeText={onUpdateActualPaid}
+                    keyboardType="decimal-pad"
+                    selectTextOnFocus
+                    autoFocus
+                    onBlur={onStopEditingActual}
+                  />
+                ) : (
+                  <TouchableOpacity onPress={onStartEditingActual}>
+                    <Text style={[styles.summaryValue, { color: theme.accent }]}>
+                      ${paid.toFixed(2)} ✎
+                    </Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+              <View style={c.divider} />
+              <View style={[c.spaceBetween, { flexWrap: 'wrap' }]}>
+                <Text style={[styles.summaryLabel, { color: theme.textMuted }]}>Difference</Text>
+                <Text style={[styles.summaryValue, {
+                  color: paid <= estimatedTotal ? theme.success : theme.danger,
+                }]}>
+                  {paid <= estimatedTotal ? '−' : '+'}
+                  ${Math.abs(estimatedTotal - paid).toFixed(2)}
+                </Text>
+              </View>
+              <Text style={[styles.itemSummary, { color: theme.textSubtle }]}>
+                {checkedCount} of {totalItems} items purchased
               </Text>
             </View>
-            <Text style={[styles.itemSummary, { color: theme.textSubtle }]}>
-              {checkedCount} of {totalItems} items purchased
-            </Text>
-          </View>
 
-          <TouchableOpacity
-            style={[c.ghostButton, { marginBottom: 10 }]}
-            onPress={onTakeReceiptPhoto}
-          >
-            <Text style={[c.ghostButtonText, { color: theme.accent }]}>
-              {receiptImage ? '📸 Retake Receipt' : '📷 Add Receipt Photo'}
-            </Text>
-          </TouchableOpacity>
-
-          {receiptImage && (
-            <Image source={{ uri: receiptImage }} style={styles.receiptPreview} />
-          )}
-
-          <View style={styles.completionBtns}>
             <TouchableOpacity
-              style={[c.ghostButton, { flex: 1 }]}
-              onPress={onClose}
+              style={[c.ghostButton, { marginBottom: 10 }]}
+              onPress={onTakeReceiptPhoto}
             >
-              <Text style={c.ghostButtonText}>Continue</Text>
+              <Text style={[c.ghostButtonText, { color: theme.accent }]}>
+                {receiptImage ? '📸 Retake Receipt' : '📷 Add Receipt Photo'}
+              </Text>
             </TouchableOpacity>
-            <TouchableOpacity
-              style={[c.primaryButton, { flex: 1, backgroundColor: theme.success }]}
-              onPress={onSaveSession}
-            >
-              <Text style={c.primaryButtonText}>Finish & Save</Text>
-            </TouchableOpacity>
-          </View>
+
+            {receiptImage && (
+              <Image source={{ uri: receiptImage }} style={styles.receiptPreview} />
+            )}
+
+            <View style={styles.completionBtns}>
+              <TouchableOpacity
+                style={c.ghostButton}
+                onPress={onClose}
+              >
+                <Text style={c.ghostButtonText}>Continue</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[c.primaryButton, { backgroundColor: theme.success }]}
+                onPress={onSaveSession}
+              >
+                <Text style={c.primaryButtonText}>Finish & Save</Text>
+              </TouchableOpacity>
+            </View>
+          </ScrollView>
         </View>
       </KeyboardAvoidingView>
     </Modal>
@@ -139,5 +144,5 @@ const styles = StyleSheet.create({
     fontSize: 18, fontWeight: '700', minWidth: 90, textAlign: 'right',
   },
   receiptPreview: { width: '100%', height: 80, borderRadius: 10, marginBottom: 14 },
-  completionBtns: { flexDirection: 'row', gap: 10 },
+  completionBtns: { gap: 10 },
 });

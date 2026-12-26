@@ -1,12 +1,19 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { amount, tripTotals, reconcileTrip } from '../utils/trip';
+import { ShoppingBanner, useAds } from '../components/Ads';
 // screens/ActiveListScreen.tsx (refactored)
-import React, { useEffect, useCallback, useMemo, useState } from 'react';
+import React, { useEffect, useCallback, useMemo, useState, useRef } from 'react';
 import {
   View, Text, TouchableOpacity, FlatList,
-  StatusBar, Platform,
-  UIManager,
+  StatusBar, Alert, Keyboard,
 } from 'react-native';
+import {
+  InterstitialAd,
+  AdEventType,
+  TestIds,
+} from 'react-native-google-mobile-ads';
 import { ShoppingListStorage } from '../utils/storage';
-import { MasterItem } from '../types';
+import { MasterItem, ShoppingListItem } from '../types';
 import { useTheme } from '../theme/ThemeContext';
 import { makeCommonStyles } from '../theme/theme';
 
@@ -18,9 +25,18 @@ import { usePriceEditing } from '../hooks/usePriceEditing';
 import { useCompletionModal } from '../hooks/useCompletionModal';
 
 // Components
+import { BrandPicker } from '../components/BrandPicker';
 import { ShoppingListRow } from '../components/ShoppingListRow';
 import { ProgressHeader } from '../components/ProgressHeader';
 import { CompletionModal } from '../components/CompletionModal';
+
+// Ad unit IDs — set EXPO_PUBLIC_ vars in your .env file.
+// Use test IDs in dev, real IDs in production.
+const INTERSTITIAL_ID = __DEV__
+  ? TestIds.INTERSTITIAL
+  : (process.env.EXPO_PUBLIC_ADMOB_INTERSTITIAL_ID as string);
+
+const LAYOUT_KEY = '@shopping_layout';
 
 export default function ActiveListScreen({ route, navigation }: any) {
   const { listId } = route.params;
@@ -34,24 +50,41 @@ export default function ActiveListScreen({ route, navigation }: any) {
     itemPrices,
     receiptImage,
     isLoading,
-    checkedItemsRef,
-    itemPricesRef,
-    listRef,
-    getItemKey,
-    loadActiveSession,
-    updateCheckedItems,
-    updateItemPrice,
-    updateReceiptImage,
-    setCheckedItems,
-    setItemPrices,
+    masterItems, current, listRef, getItemKey, loadActiveSession, persist,
   } = useActiveListSession(listId);
 
   const { pendingChecks, startPendingCheck, cancelPendingCheck, clearAllPending } = usePendingChecks();
   const { movingItems, animateMovement } = useItemMovement();
   const { editingKey, editingValue, startEditing, stopEditing, updateEditingValue } = usePriceEditing();
 
-  const [masterItems, setMasterItems] = useState<MasterItem[]>([]);
-  const [expandedItemBrandId, setExpandedItemBrandId] = useState<string | null>(null);
+  const [brandItemId, setBrandItemId] = useState<string | null>(null);
+  const brandItem = list?.items.find(item => item.masterItemId === brandItemId);
+  const brandProduct = masterItems.find(product => product.id === brandItemId);
+
+  const [grid, setGrid] = useState(true);
+  const layoutChosen = useRef(false);
+  useEffect(() => {
+    AsyncStorage.getItem(LAYOUT_KEY).then(value => {
+      if (!layoutChosen.current) setGrid(value !== 'list');
+    }).catch(() => {});
+  }, []);
+
+  const chooseLayout = (nextGrid: boolean) => {
+    if (grid === nextGrid) return;
+    if (editingKey) Keyboard.dismiss();
+    layoutChosen.current = true;
+    setGrid(nextGrid);
+    AsyncStorage.setItem(LAYOUT_KEY, nextGrid ? 'grid' : 'list').catch(() => {});
+  };
+
+  // ── Ads ──────────────────────────────────────────────────────────────────
+  const { enabled } = useAds();
+  const interstitial = useMemo(() => enabled && INTERSTITIAL_ID
+    ? InterstitialAd.createForAdRequest(INTERSTITIAL_ID, { requestNonPersonalizedAdsOnly: true })
+    : null, [enabled]);
+  const showingAd = useRef(false);
+  const saving = useRef(false);
+  const rows = useRef<FlatList>(null);
 
   const {
     completionModalVisible,
@@ -76,10 +109,26 @@ export default function ActiveListScreen({ route, navigation }: any) {
     [list, checkedItems, getItemKey]
   );
   const sortedItems = useMemo(() => [...unchecked, ...checked], [unchecked, checked]);
-  const totalSoFar = useMemo(() => 
-    Object.values(itemPrices).reduce((a, b) => a + b, 0),
-    [itemPrices]
-  );
+  const totalSoFar = tripTotals(list?.items ?? [], checkedItems, itemPrices).actual;
+  const openSummary = useRef(openModal);
+  useEffect(() => { openSummary.current = openModal; }, [openModal]);
+
+  useEffect(() => {
+    if (!interstitial) return;
+    const finish = () => {
+      if (!showingAd.current) return;
+      showingAd.current = false;
+      if (navigation.isFocused()) openSummary.current();
+    };
+    const closed = interstitial.addAdEventListener(AdEventType.CLOSED, () => {
+      finish();
+      interstitial.load();
+    });
+    const failed = interstitial.addAdEventListener(AdEventType.ERROR, finish);
+    interstitial.load();
+    return () => { closed(); failed(); };
+  }, [interstitial, navigation]);
+
   const progress = useMemo(() => 
     list ? checkedCount / Math.max(list.items.length, 1) : 0,
     [list, checkedCount]
@@ -91,15 +140,7 @@ export default function ActiveListScreen({ route, navigation }: any) {
       headerRight: () => (
         <TouchableOpacity
           onPress={async () => {
-            await ShoppingListStorage.saveActiveSession({
-              listId: listRef.current!.id,
-              listName: listRef.current!.name,
-              startTime: Date.now(),
-              items: listRef.current!.items,
-              checkedItems: checkedItemsRef.current,
-              itemPrices: itemPricesRef.current,
-              receiptImageUri: receiptImage || undefined,
-            } as any);
+            if (!await persist()) return;
             navigation.navigate('Welcome');
           }}
           style={{ marginRight: 16 }}
@@ -109,223 +150,209 @@ export default function ActiveListScreen({ route, navigation }: any) {
       ),
     });
 
-    loadActiveSession();
-    ShoppingListStorage.getAllMasterItems().then(setMasterItems);
-    const unsubscribe = navigation.addListener('focus', loadActiveSession);
+  }, [navigation, theme, persist]);
 
-    return () => {
-      unsubscribe();
-      clearAllPending();
+  useEffect(() => {
+    const load = () => {
+      loadActiveSession();
     };
-  }, [navigation, listId, theme]);
+    if (navigation.isFocused()) load();
+    const focus = navigation.addListener('focus', load);
+    const blur = navigation.addListener('blur', clearAllPending);
+    return () => { focus(); blur(); clearAllPending(); };
+  }, [navigation, loadActiveSession, clearAllPending]);
 
-  // Handlers
-  const handleToggleCheck = useCallback((item: any) => {
+  useEffect(() => {
+    if (!editingKey) return;
+    const index = sortedItems.findIndex(item => getItemKey(item) === editingKey);
+    const scroll = () => {
+      if (index >= 0) rows.current?.scrollToIndex({ index: grid ? Math.floor(index / 2) : index, viewPosition: 0.4 });
+    };
+    const sub = Keyboard.addListener('keyboardDidShow', scroll);
+    return () => sub.remove();
+  }, [editingKey, sortedItems, getItemKey, grid]);
+
+  const handleToggleCheck = useCallback((item: ShoppingListItem) => {
     const key = getItemKey(item);
-    const isChecked = checkedItemsRef.current[key]?.checked || false;
-    const pending = pendingChecks[key];
+    if (cancelPendingCheck(key)) return;
+    const uncheck = current.current?.checkedItems[key]?.checked;
+    const commit = () => {
+      const session = current.current;
+      if (!session) return;
+      const checks = { ...session.checkedItems };
+      const prices = { ...session.itemPrices };
+      if (uncheck) delete checks[key];
+      else {
+        const price = prices[key] ?? item.lastPrice;
+        prices[key] = price;
+        checks[key] = { checked: true, price, checkedAt: Date.now() };
+      }
+      animateMovement(key);
+      void persist({ checkedItems: checks, itemPrices: prices });
+    };
+    if (uncheck) commit();
+    else startPendingCheck(key, 1000, commit);
+  }, [getItemKey, current, persist, animateMovement, startPendingCheck, cancelPendingCheck]);
 
-    if (isChecked) {
-      animateMovement(key).then(async () => {
-        const newChecked = { ...checkedItemsRef.current };
-        delete newChecked[key];
-        setCheckedItems(newChecked);
-        await ShoppingListStorage.saveActiveSession({
-          listId: listRef.current!.id,
-          listName: listRef.current!.name,
-          items: listRef.current!.items,
-          checkedItems: newChecked,
-          itemPrices: itemPricesRef.current,
-          receiptImageUri: receiptImage || undefined,
-        } as any);
-      });
-      return;
-    }
-
-    if (pending) {
-      cancelPendingCheck(key);
-      return;
-    }
-
-    startPendingCheck(key, 1000, async () => {
-  const price = itemPricesRef.current[key] ?? item.lastPrice;
-  
-  await animateMovement(key);
-  
-  const newPrices = { ...itemPricesRef.current, [key]: price };
-  const newChecked = { 
-    ...checkedItemsRef.current, 
-    [key]: { checked: true, price, checkedAt: Date.now() } 
-  };
-  
-  setItemPrices(newPrices);
-  setCheckedItems(newChecked);
-
-  await ShoppingListStorage.saveActiveSession({
-    listId: listRef.current!.id,
-    listName: listRef.current!.name,
-    items: listRef.current!.items,
-    checkedItems: newChecked,
-    itemPrices: newPrices,
-    receiptImageUri: receiptImage || undefined,
-  } as any);
-});
-  }, [getItemKey, animateMovement, startPendingCheck, cancelPendingCheck]);
-
-  const handleSwitchVariant = useCallback(async (item: any, newVariantIndex: number) => {
+  const handleSwitchVariant = useCallback(async (item: ShoppingListItem, newVariantIndex: number) => {
     if (!listRef.current) return;
+    if (newVariantIndex === item.variantIndex) return;
     const master = masterItems.find((m: MasterItem) => m.id === item.masterItemId);
     if (!master) return;
     const newVariant = master.variants[newVariantIndex];
     if (!newVariant) return;
 
-    const updatedItems = listRef.current.items.map((i: any) =>
+    const updatedItems = listRef.current.items.map(i =>
       i.masterItemId === item.masterItemId ? {
         ...i,
         variantIndex: newVariantIndex,
         brand: newVariant.brand,
-        imageUri: newVariant.imageUri ?? i.imageUri,
+        imageUri: newVariant.imageUri,
         lastPrice: newVariant.defaultPrice ?? i.lastPrice,
         averagePrice: newVariant.averagePrice ?? i.averagePrice,
       } : i
     );
     const updatedList = { ...listRef.current, items: updatedItems, updatedAt: Date.now() };
 
-    await ShoppingListStorage.saveList(updatedList);
-    await ShoppingListStorage.saveActiveSession({
-      listId: updatedList.id,
-      listName: updatedList.name,
-      items: updatedItems,
-      checkedItems: checkedItemsRef.current,
-      itemPrices: itemPricesRef.current,
-      receiptImageUri: receiptImage || undefined,
-    } as any);
+    cancelPendingCheck(getItemKey(item));
+    try {
+      await ShoppingListStorage.saveList(updatedList);
+      await persist(reconcileTrip(updatedItems, current.current), updatedList);
+    } catch {
+      Alert.alert('Could not save brand', 'Please try again.');
+    }
+  }, [masterItems, current, listRef, persist, cancelPendingCheck, getItemKey]);
 
-    setExpandedItemBrandId(null);
-    loadActiveSession();
-  }, [masterItems, listRef, checkedItemsRef, itemPricesRef, receiptImage, loadActiveSession]);
-
-  const handlePriceTap = useCallback((item: any) => {
+  const handlePriceTap = useCallback((item: ShoppingListItem) => {
     const key = getItemKey(item);
-    if (checkedItems[key]?.checked) return;
     const current = itemPrices[key] ?? item.lastPrice;
     startEditing(key, current);
-  }, [getItemKey, checkedItems, itemPrices, startEditing]);
+  }, [getItemKey, itemPrices, startEditing]);
 
-  const handlePriceCommit = useCallback(async (item: any) => {
+  const handlePriceCommit = useCallback(async (item: ShoppingListItem) => {
     const key = getItemKey(item);
-    const parsed = parseFloat(editingValue);
-    const price = isNaN(parsed) || parsed < 0 ? (item.lastPrice || 0) : parsed;
-    
-    const newPrices = updateItemPrice(key, price);
-    const newChecked = { ...checkedItems };
-    if (newChecked[key]) newChecked[key] = { ...newChecked[key], price };
-    
-    setCheckedItems(newChecked);
+    const price = amount(editingValue || '0');
     stopEditing();
-    await ShoppingListStorage.saveActiveSession({
-      listId: listRef.current!.id,
-      listName: listRef.current!.name,
-      items: listRef.current!.items,
-      checkedItems: newChecked,
-      itemPrices: newPrices,
-      receiptImageUri: receiptImage || undefined,
-    } as any);
-  }, [getItemKey, editingValue, updateItemPrice, checkedItems, stopEditing]);
+    if (price == null) {
+      Alert.alert('Invalid price', 'Use a positive amount or zero with up to two decimals.');
+      return;
+    }
+    const checks = { ...current.current?.checkedItems };
+    if (checks[key]) checks[key] = { ...checks[key], price };
+    await persist({ checkedItems: checks, itemPrices: { ...current.current?.itemPrices, [key]: price } });
+  }, [getItemKey, editingValue, persist, current, stopEditing]);
 
-  const handleEditItem = useCallback((item: any) => {
+  const handleEditItem = useCallback((item: ShoppingListItem) => {
     navigation.navigate('EditMasterItem', { 
-      itemId: item.masterItemId, 
+      itemId: item.masterItemId, variantIndex: item.variantIndex,
       returnTo: 'ActiveList', 
       listId 
     });
   }, [navigation, listId]);
 
   const handleCompleteShopping = useCallback(() => {
-    openModal();
-  }, [openModal]);
+    if (showingAd.current || Object.keys(pendingChecks).length) return;
+    if (!interstitial?.loaded) {
+      interstitial?.load();
+      openModal();
+      return;
+    }
+    showingAd.current = true;
+    interstitial.show().catch(() => {
+      if (showingAd.current) openSummary.current();
+      showingAd.current = false;
+    });
+  }, [openModal, interstitial, pendingChecks]);
 
   const handleTakeReceiptPhoto = useCallback(async () => {
-    const uri = await ShoppingListStorage.pickImage();
-    if (uri) {
-      const saved = await ShoppingListStorage.saveImage(uri, 'receipt');
-      updateReceiptImage(saved);
+    try {
+      const uri = await ShoppingListStorage.pickImage();
+      if (uri) await persist({ receiptImageUri: await ShoppingListStorage.saveImage(uri, 'receipt') });
+    } catch {
+      Alert.alert('Could not save receipt', 'Please try again.');
     }
-  }, [updateReceiptImage]);
+  }, [persist]);
 
   const handleSaveSession = useCallback(async () => {
-    if (!list) return;
-    
-    const paid = parseFloat(actualPaid) || estimatedTotal;
-    const sessionId = Date.now().toString();
-
-    const session = {
-      id: sessionId,
-      listId: list.id,
-      listName: list.name,
-      date: Date.now(),
-      total: paid,
-      calculatedTotal: estimatedTotal,
-      receiptImageUri: receiptImage || undefined,
-      items: list.items.map(item => ({
-        masterItemId: item.masterItemId,
-        variantIndex: item.variantIndex,
-        name: item.name,
-        brand: item.brand,
-        price: itemPrices[getItemKey(item)] ?? item.lastPrice,
-        checked: checkedItems[getItemKey(item)]?.checked || false,
-      })),
-    };
-
-    await ShoppingListStorage.saveSession(session);
-
-    // Update prices on master items and stamp session ID
-    for (const item of list.items) {
-      const key = getItemKey(item);
-      const price = itemPrices[key];
-      if (checkedItems[key]?.checked && price !== undefined) {
-        await ShoppingListStorage.addPriceToHistory(
-          item.masterItemId, item.variantIndex, price, sessionId, list.name,
-        );
-        await ShoppingListStorage.updateLatestPriceHistorySessionId(
-          item.masterItemId, item.variantIndex, sessionId, receiptImage || undefined,
-        );
-      }
+    if (!list || saving.current || !current.current) return;
+    const paid = amount(actualPaid);
+    if (paid == null) {
+      Alert.alert('Enter the amount paid', 'Use a positive amount or zero.');
+      return;
     }
+    saving.current = true;
+    try {
+      const sessionId = current.current.id;
 
-    // Write the actual paid prices back to the shopping list so lastPrice is fresh next trip
-    const updatedList = {
-      ...list,
-      updatedAt: Date.now(),
-      items: list.items.map(item => {
+      const session = {
+        id: sessionId,
+        listId: list.id,
+        listName: list.name,
+        date: Date.now(),
+        total: paid,
+        calculatedTotal: estimatedTotal,
+        receiptImageUri: receiptImage || undefined,
+        items: list.items.map(item => ({
+          masterItemId: item.masterItemId,
+          variantIndex: item.variantIndex,
+          name: item.name,
+          brand: item.brand,
+          category: item.category?.trim() || null,
+          price: itemPrices[getItemKey(item)] ?? item.lastPrice,
+          checked: checkedItems[getItemKey(item)]?.checked || false,
+        })),
+      };
+
+      // Update prices on master items and stamp session ID
+      for (const item of list.items) {
         const key = getItemKey(item);
         const price = itemPrices[key];
-        return price !== undefined ? { ...item, lastPrice: price } : item;
-      }),
-    };
-    await ShoppingListStorage.saveList(updatedList);
+        if (checkedItems[key]?.checked && price !== undefined) {
+          await ShoppingListStorage.addPriceToHistory(
+            item.masterItemId, item.variantIndex, price, sessionId, list.name, receiptImage || undefined,
+          );
+        }
+      }
 
-    await ShoppingListStorage.clearActiveSession(list.id);
-    navigation.reset({ index: 0, routes: [{ name: 'Welcome' }] });
-  }, [list, actualPaid, estimatedTotal, receiptImage, itemPrices, checkedItems, getItemKey, navigation]);
+      // Write the actual paid prices back to the shopping list so lastPrice is fresh next trip
+      const updatedList = {
+        ...list,
+        updatedAt: Date.now(),
+        items: list.items.map(item => {
+          const key = getItemKey(item);
+          const price = itemPrices[key];
+          return checkedItems[key]?.checked && price !== undefined ? { ...item, lastPrice: price } : item;
+        }),
+      };
+      await ShoppingListStorage.saveList(updatedList);
+
+      await ShoppingListStorage.saveSession(session);
+      await ShoppingListStorage.clearActiveSession(list.id);
+      navigation.reset({ index: 0, routes: [{ name: 'Welcome' }] });
+    } catch {
+      Alert.alert('Could not finish saving', 'Your trip is still open. Please try again.');
+    } finally {
+      saving.current = false;
+    }
+  }, [current, list, actualPaid, estimatedTotal, receiptImage, itemPrices, checkedItems, getItemKey, navigation]);
 
   // Render item
-  const renderItem = useCallback(({ item, index }: { item: any; index: number }) => {
+  const renderItem = useCallback(({ item, index }: { item: ShoppingListItem; index: number }) => {
     const key = getItemKey(item);
     const isChecked = checkedItems[key]?.checked || false;
     const isPending = !!pendingChecks[key];
     const pendingProgress = pendingChecks[key]?.progress;
     const price = itemPrices[key] ?? item.lastPrice;
     const isEditing = editingKey === key;
-    const showDivider = index === unchecked.length && checked.length > 0 && unchecked.length > 0;
+    const showDivider = !grid && index === unchecked.length && checked.length > 0 && unchecked.length > 0;
     const isMoving = !!movingItems[key];
     const moveAnim = movingItems[key];
     const master = masterItems.find((m: MasterItem) => m.id === item.masterItemId);
-    const isExpanded = expandedItemBrandId === item.masterItemId;
 
     return (
-      <View>
+      <View style={grid ? { width: '50%', paddingHorizontal: 5 } : undefined}>
         <ShoppingListRow
+          grid={grid}
           item={item}
           isChecked={isChecked}
           isPending={isPending}
@@ -345,24 +372,26 @@ export default function ActiveListScreen({ route, navigation }: any) {
           isMoving={isMoving}
           moveAnim={moveAnim}
           masterItem={master}
-          isBrandExpanded={isExpanded}
-          onBrandTap={() => setExpandedItemBrandId(prev => prev === item.masterItemId ? null : item.masterItemId)}
-          onSwitchBrand={(variantIndex) => handleSwitchVariant(item, variantIndex)}
+          onBrandTap={() => setBrandItemId(item.masterItemId)}
         />
       </View>
     );
   }, [
-    checkedItems, pendingChecks, itemPrices, editingKey, editingValue,
+    grid, checkedItems, pendingChecks, itemPrices, editingKey, editingValue,
     unchecked.length, checked.length, checkedCount, movingItems,
-    masterItems, expandedItemBrandId,
+    masterItems,
     theme, c, handleToggleCheck, handlePriceTap, handlePriceCommit,
-    handleEditItem, handleSwitchVariant, updateEditingValue, getItemKey
+    handleEditItem, updateEditingValue, getItemKey
   ]);
 
   if (isLoading || !list) {
     return (
       <View style={[c.screen, { justifyContent: 'center', alignItems: 'center' }]}>
-        <Text style={{ color: theme.textMuted, fontSize: 15 }}>Loading…</Text>
+        {isLoading ? <Text style={{ color: theme.textMuted, fontSize: 15 }}>Loading…</Text> : (
+          <TouchableOpacity style={c.primaryButton} onPress={loadActiveSession}>
+            <Text style={c.primaryButtonText}>Retry opening trip</Text>
+          </TouchableOpacity>
+        )}
       </View>
     );
   }
@@ -378,18 +407,25 @@ export default function ActiveListScreen({ route, navigation }: any) {
         totalSoFar={totalSoFar}
         progress={progress}
         theme={theme}
-        c={c}
-        onAddPress={() => navigation.navigate('ShoppingList', { listId })}
-        onDonePress={handleCompleteShopping}
+        editingPrice={!!editingKey}
+        grid={grid}
+        onLayoutChange={chooseLayout}
+        onAddPress={() => navigation.navigate('ShoppingList', { listId, openPicker: true })}
+        pending={Object.keys(pendingChecks).length > 0}
+        onDonePress={editingKey ? Keyboard.dismiss : handleCompleteShopping}
       />
 
       <FlatList
+        key={grid ? 'grid' : 'list'}
+        numColumns={grid ? 2 : 1}
+        ref={rows}
+        onScrollToIndexFailed={({ index, averageItemLength }) => rows.current?.scrollToOffset({ offset: index * averageItemLength })}
         data={sortedItems}
         renderItem={renderItem}
         keyExtractor={item => getItemKey(item)}
-        extraData={[checkedItems, pendingChecks, itemPrices, editingKey, movingItems, expandedItemBrandId]}
+        extraData={[checkedItems, pendingChecks, itemPrices, editingKey, movingItems]}
         removeClippedSubviews={false}
-        contentContainerStyle={{ padding: 14, paddingBottom: 40 }}
+        contentContainerStyle={{ paddingTop: 12, paddingHorizontal: grid ? 9 : 14, paddingBottom: 24 }}
         ListEmptyComponent={
           <View style={c.emptyContainer}>
             <Text style={{ fontSize: 48, marginBottom: 12 }}>🧺</Text>
@@ -404,11 +440,22 @@ export default function ActiveListScreen({ route, navigation }: any) {
         }
       />
 
+      <ShoppingBanner />
+
+      {brandItem && brandProduct && (
+        <BrandPicker product={brandProduct} selectedIndex={brandItem.variantIndex}
+          currentPrice={itemPrices[getItemKey(brandItem)] ?? brandItem.lastPrice}
+          onSelect={index => handleSwitchVariant(brandItem, index)}
+          onEdit={() => handleEditItem(brandItem)}
+          onClose={() => setBrandItemId(null)}
+        />
+      )}
+
       <CompletionModal
         visible={completionModalVisible}
         onClose={closeModal}
         estimatedTotal={estimatedTotal}
-        actualTotal={estimatedTotal} // You might want to track this separately
+        actualTotal={totalSoFar}
         actualPaid={actualPaid}
         editingActual={editingActual}
         checkedCount={checkedCount}

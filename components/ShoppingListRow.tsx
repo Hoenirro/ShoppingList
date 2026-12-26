@@ -1,12 +1,16 @@
 // components/ShoppingListRow.tsx
 import React, { memo } from 'react';
 import {
-  View, Text, TouchableOpacity, Image, TextInput, Animated, StyleSheet
+  View, Text, TouchableOpacity, TextInput, Animated, StyleSheet
 } from 'react-native';
-import { getCategoryEmoji } from '../utils/categories';
+import { ProductThumbnail } from './ProductThumbnail';
+import { brandLabel } from '../utils/brands';
+import type { MasterItem, ShoppingListItem } from '../types';
+import type { AppTheme, makeCommonStyles } from '../theme/theme';
 
 interface ShoppingListRowProps {
-  item: any;
+  item: ShoppingListItem;
+  grid: boolean;
   isChecked: boolean;
   isPending: boolean;
   pendingProgress: Animated.Value | undefined;
@@ -15,8 +19,8 @@ interface ShoppingListRowProps {
   editingValue: string;
   showDivider: boolean;
   checkedCount: number;
-  theme: any;
-  c: any;
+  theme: AppTheme;
+  c: ReturnType<typeof makeCommonStyles>;
   onToggleCheck: () => void;
   onPriceTap: () => void;
   onPriceChange: (v: string) => void;
@@ -24,14 +28,12 @@ interface ShoppingListRowProps {
   onEditItem: () => void;
   isMoving?: boolean;
   moveAnim?: Animated.Value;
-  onBrandTap?: () => void;
-  isBrandExpanded?: boolean;
-  masterItem?: any; 
-  onSwitchBrand?: (variantIndex: number) => void;
+  onBrandTap: () => void;
+  masterItem?: MasterItem;
 }
 
 export const ShoppingListRow = memo(({
-  item,
+  item, grid,
   isChecked,
   isPending,
   pendingProgress,
@@ -50,26 +52,40 @@ export const ShoppingListRow = memo(({
   isMoving,
   moveAnim,
   onBrandTap,
-  isBrandExpanded,
   masterItem,
-  onSwitchBrand,
 }: ShoppingListRowProps) => {
-  const fallback = getCategoryEmoji(item.category);
-  
   const animatedStyle = moveAnim ? {
     transform: [{
       translateY: moveAnim.interpolate({
         inputRange: [0, 1],
-        outputRange: [0, isChecked ? -60 : 60],
+        outputRange: [isChecked ? -10 : 10, 0],
       }),
     }],
     opacity: moveAnim.interpolate({
       inputRange: [0, 0.3, 0.7, 1],
-      outputRange: [1, 0.8, 0.8, 0],
+      outputRange: [0.35, 0.6, 0.9, 1],
     }),
   } : {};
 
-    const hasMultipleBrands = (masterItem?.variants?.length ?? 0) > 1;
+  const hasMultipleBrands = (masterItem?.variants.length ?? 0) > 1;
+  const thumbnail = (
+    <ProductThumbnail name={item.name} category={item.category} imageUri={item.imageUri}
+      onEdit={masterItem ? onEditItem : undefined} />
+  );
+  const checkbox = (
+    <TouchableOpacity style={styles.checkBtnWrap} onPress={onToggleCheck} activeOpacity={0.7}
+      accessibilityRole="checkbox" accessibilityState={{ checked: isChecked, busy: isPending }}
+      accessibilityLabel={isPending ? `Undo checking ${item.name}` : item.name}>
+      <View style={[styles.checkBtn, grid && styles.gridCheck, {
+        backgroundColor: isChecked || isPending ? theme.success : 'transparent',
+        borderColor: isChecked || isPending ? theme.success : theme.textSubtle,
+      }]}>
+        {(isPending || isChecked) && (
+          <Text allowFontScaling={false} style={[styles.checkMark, { color: theme.successText }]}>{isPending ? '↶' : '✓'}</Text>
+        )}
+      </View>
+    </TouchableOpacity>
+  );
 
   return (
     <>
@@ -83,110 +99,74 @@ export const ShoppingListRow = memo(({
         </View>
       )}
       <Animated.View style={[
-        c.card, styles.itemRow,
-        isChecked && { opacity: 0.55, backgroundColor: theme.chip },
-        isPending && !isChecked && { backgroundColor: theme.success + '14' },
+        c.card, grid && styles.gridCard,
+        isChecked && { backgroundColor: theme.chip, borderColor: 'transparent' },
+        isPending && { borderColor: theme.success, backgroundColor: theme.surface },
         isMoving && animatedStyle,
       ]}>
-        <TouchableOpacity
-          onPress={onEditItem}
-          activeOpacity={isChecked ? 1 : 0.7}
-          disabled={isChecked}
-        >
-          {item.imageUri ? (
-            <Image source={{ uri: item.imageUri }} style={[c.thumbnail, isChecked && { opacity: 0.5 }]} />
-          ) : (
-            <View style={[c.thumbnail, c.placeholder]}>
-              <Text style={{ fontSize: 24 }}>{fallback}</Text>
-            </View>
-          )}
-          {!isChecked && (
-            <View style={[styles.editBadge, { backgroundColor: theme.accent }]}>
-              <Text style={styles.editBadgeText}>✎</Text>
-            </View>
-          )}
-        </TouchableOpacity>
-
-        <View style={{ flex: 1 }}>
-          <Text style={[styles.itemName, { color: isChecked ? theme.textSubtle : theme.text }, isChecked && styles.strikethrough]}>
-            {item.name}
-          </Text>
-          <TouchableOpacity 
-            onPress={onBrandTap} 
-            disabled={isChecked || !hasMultipleBrands}
-            activeOpacity={0.6}
-          >
-            <Text style={[styles.itemBrand, { color: hasMultipleBrands && !isChecked ? theme.accent : theme.textMuted }]}>
-              {item.brand}{hasMultipleBrands && !isChecked ? ' ↕' : ''}
+        <View style={grid ? styles.gridContent : styles.itemRow}>
+          {grid ? (
+            <View style={styles.gridTop}>{thumbnail}{checkbox}</View>
+          ) : thumbnail}
+          <View style={grid ? styles.gridDetails : styles.listDetails}>
+            <Text style={[styles.itemName, grid && styles.gridName, { color: isChecked ? theme.textMuted : theme.text },
+              isChecked && styles.strikethrough]}>
+              {item.name}
             </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity onPress={onPriceTap} activeOpacity={isChecked ? 1 : 0.6} disabled={isChecked}>
-            {isEditing ? (
-              <TextInput
-                style={[styles.priceInput, { color: theme.accent, borderColor: theme.accent, backgroundColor: theme.inputBg }]}
-                value={editingValue}
-                onChangeText={onPriceChange}
-                keyboardType="decimal-pad"
-                autoFocus
-                selectTextOnFocus
-                onBlur={onPriceCommit}
-                onSubmitEditing={onPriceCommit}
-              />
+            {isPending && pendingProgress ? (
+              <TouchableOpacity onPress={onToggleCheck} accessibilityLabel={`Undo checking ${item.name}`}
+                style={styles.undo}>
+                <Text style={{ fontWeight: '700', color: theme.text }}>Tap to undo</Text>
+                <View style={[styles.timer, { backgroundColor: theme.border }]}>
+                  <Animated.View style={{ height: 4, borderRadius: 2, backgroundColor: theme.success,
+                    width: pendingProgress.interpolate({ inputRange: [0, 1], outputRange: ['100%', '0%'] }) }} />
+                </View>
+              </TouchableOpacity>
             ) : (
-              <View style={[styles.priceChip, { backgroundColor: theme.chip }]}>
-                <Text style={[styles.priceChipText, { color: isChecked ? theme.textSubtle : theme.accent }]}>
-                  ${(price || 0).toFixed(2)}
+              <TouchableOpacity
+                style={[styles.brandControl, grid && styles.gridBrand]}
+                accessibilityRole="button"
+                accessibilityLabel={`${hasMultipleBrands ? 'Change' : 'Edit'} brand of ${item.name}, ${brandLabel(item.brand)}`}
+                disabled={!masterItem}
+                onPress={hasMultipleBrands ? onBrandTap : onEditItem}
+              >
+                <Text numberOfLines={grid ? 1 : 2} style={[styles.itemBrand, { color: theme.textMuted }]}>
+                  {brandLabel(item.brand)}
                 </Text>
-                {!isChecked && <Text style={[styles.priceEditHint, { color: theme.textSubtle }]}> ✎</Text>}
-              </View>
+                {masterItem && (
+                  <Text style={{ color: theme.accent, fontWeight: '700' }}>{hasMultipleBrands ? '▾' : '✎'}</Text>
+                )}
+              </TouchableOpacity>
             )}
-          </TouchableOpacity>
-        </View>
-
-        <TouchableOpacity style={styles.checkBtnWrap} onPress={onToggleCheck} activeOpacity={0.7}>
-          {isPending && pendingProgress ? (
-            <>
-              <View style={[styles.checkBtn, { position: 'absolute', borderColor: theme.border, borderWidth: 2, backgroundColor: 'transparent' }]} />
-              <Animated.View style={[styles.checkBtn, {
-                borderWidth: 2.5,
-                borderColor: theme.success,
-                backgroundColor: pendingProgress.interpolate({ inputRange: [0, 1], outputRange: ['transparent', theme.success + '33'] }),
-                transform: [{ scale: pendingProgress.interpolate({ inputRange: [0, 0.15, 0.3, 1], outputRange: [1, 1.12, 1, 1.05] }) }],
-              }]}>
-                <Text style={{ color: theme.success, fontSize: 14, fontWeight: '700' }}>✕</Text>
-              </Animated.View>
-            </>
-          ) : (
-            <View style={[styles.checkBtn, {
-              backgroundColor: isChecked ? theme.success : 'transparent',
-              borderColor: isChecked ? theme.success : theme.border,
-              borderWidth: 2,
-            }]}>
-              {isChecked && <Text style={{ color: '#fff', fontWeight: '700', fontSize: 16 }}>✓</Text>}
-            </View>
-          )}
-        </TouchableOpacity>
-      </Animated.View>
-      {isBrandExpanded && masterItem && !isChecked && (
-        <View style={styles.brandBubbles}>
-          {masterItem.variants.map((v: any, i: number) => (
-            <TouchableOpacity
-              key={i}
-              style={[styles.brandBubble, {
-                backgroundColor: i === item.variantIndex ? theme.chipSelected : theme.chip,
-                borderColor: i === item.variantIndex ? theme.accent : theme.border,
-              }]}
-              onPress={() => onSwitchBrand?.(i)}
-            >
-              <Text style={[styles.brandBubbleName, { color: theme.text }]}>{v.brand}</Text>
-              {v.defaultPrice > 0 && (
-                <Text style={[styles.brandBubblePrice, { color: theme.accent }]}>${v.defaultPrice.toFixed(2)}</Text>
+            <View style={grid && styles.gridFooter}>
+              {isEditing ? (
+                <TextInput
+                  accessibilityLabel={`Price of ${item.name}`}
+                  style={[styles.priceInput, { color: theme.accent, borderColor: theme.accent, backgroundColor: theme.inputBg }]}
+                  value={editingValue}
+                  onChangeText={onPriceChange}
+                  keyboardType="decimal-pad"
+                  autoFocus
+                  selectTextOnFocus
+                  onBlur={onPriceCommit}
+                  submitBehavior="blurAndSubmit"
+                />
+              ) : (
+                <TouchableOpacity accessibilityRole="button"
+                  accessibilityLabel={`Edit price of ${item.name}, ${price.toFixed(2)}`}
+                  onPress={onPriceTap}
+                  style={[styles.priceChip, grid ? styles.gridPrice : { backgroundColor: isChecked ? theme.surface : theme.chip }]}>
+                  <Text style={[styles.priceChipText, grid && styles.gridPriceText, { color: theme.text }]}>${price.toFixed(2)}</Text>
+                  <Text style={[styles.priceEditHint, { color: theme.accent }, grid && {
+                    backgroundColor: isChecked ? theme.surface : theme.chip, borderRadius: 8, paddingHorizontal: 6, paddingVertical: 3,
+                  }]}>✎</Text>
+                </TouchableOpacity>
               )}
-            </TouchableOpacity>
-          ))}
+            </View>
+          </View>
+          {!grid && checkbox}
         </View>
-      )}
+      </Animated.View>
     </>
   );
 });
@@ -197,43 +177,45 @@ const styles = StyleSheet.create({
   },
   dividerLine: { flex: 1, height: 1 },
   dividerLabel: {
-    fontSize: 11, fontWeight: '700', letterSpacing: 0.6,
+    fontSize: 13, fontWeight: '700', letterSpacing: 0.6,
     textTransform: 'uppercase', paddingHorizontal: 6,
   },
-  itemRow: { flexDirection: 'row', alignItems: 'center' },
-  editBadge: {
-    position: 'absolute', bottom: -2, right: 8,
-    width: 16, height: 16, borderRadius: 8,
-    justifyContent: 'center', alignItems: 'center',
-  },
-  editBadgeText: { color: '#fff', fontSize: 9, fontWeight: '700' },
-  itemName: { fontSize: 15, fontWeight: '600', marginBottom: 2 },
+  itemRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  listDetails: { flex: 1 },
+  gridCard: { padding: 12, paddingBottom: 6, borderRadius: 18, flexGrow: 1 },
+  gridContent: { flexGrow: 1 },
+  gridTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 },
+  gridDetails: { flexGrow: 1 },
+  gridName: { fontSize: 17, fontWeight: '700', flexGrow: 1 },
+  gridCheck: { width: 32, height: 32, borderRadius: 12 },
+  gridBrand: { justifyContent: 'space-between' },
+  gridFooter: { paddingTop: 3 },
+  gridPrice: { width: '100%', paddingHorizontal: 0, minHeight: 40, justifyContent: 'space-between' },
+  gridPriceText: { fontSize: 18, fontVariant: ['tabular-nums'] },
+  checkMark: { fontSize: 20, fontWeight: '700' },
+  brandControl: { minHeight: 32, flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 3 },
+  undo: { minHeight: 32, justifyContent: 'center', marginBottom: 3 },
+  timer: { height: 4, marginTop: 4, borderRadius: 2 },
+  itemName: { fontSize: 16, fontWeight: '600', marginBottom: 2 },
   strikethrough: { textDecorationLine: 'line-through' },
-  itemBrand: { fontSize: 12, marginBottom: 6 },
+  itemBrand: { flexShrink: 1, fontSize: 14, fontWeight: '500' },
   priceChip: {
     flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start',
-    paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8,
+    gap: 5, paddingHorizontal: 9, minHeight: 36, maxWidth: '100%', borderRadius: 8,
   },
 
-  // Brand bubbles
-  brandBubbles: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6, marginBottom: 4 },
-  brandPicker: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingTop: 10, paddingLeft: 4 },
-  brandBubble: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20, borderWidth: 1, alignItems: 'center' },
-  brandBubbleName: { fontSize: 13, fontWeight: '600' },
-  brandBubblePrice: { fontSize: 12, fontWeight: '500', marginTop: 1 },
-  
-  priceChipText: { fontSize: 14, fontWeight: '700' },
-  priceEditHint: { fontSize: 12 },
+  priceChipText: { flexShrink: 1, fontSize: 16, fontWeight: '700' },
+  priceEditHint: { fontSize: 13 },
   priceInput: {
     fontSize: 15, fontWeight: '700', paddingHorizontal: 10, paddingVertical: 4,
     borderRadius: 8, borderWidth: 1.5, minWidth: 80,
   },
   checkBtnWrap: {
-    width: 38, height: 38, marginLeft: 10,
+    width: 48, height: 48,
     justifyContent: 'center', alignItems: 'center',
   },
   checkBtn: {
-    width: 38, height: 38, borderRadius: 19,
+    width: 38, height: 38, borderRadius: 19, borderWidth: 2,
     justifyContent: 'center', alignItems: 'center',
   },
 });
