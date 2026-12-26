@@ -236,7 +236,7 @@ export default function HistoryScreen({ navigation, route }: NativeStackScreenPr
             {activeMetric === 'Spend'
               ? 'Based on checked item prices (' + money(cents) + ') before receipt adjustments.'
               : cents ? 'Based on ' + itemCount(items) + ' checked, including zero-price items.'
-                : 'Showing item counts because all checked prices are zero.'}
+                : 'Showing item counts because there is no recorded item spending.'}
             {summary.hasLegacyItems ? ' Older trips use current product categories when available.' : ''}
           </Text>
         </>

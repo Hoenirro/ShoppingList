@@ -1,3 +1,4 @@
+import { ONE, type Quantity } from './quantity';
 import { MAX_BYTES, parseShoplist, SHOPLIST_FORMAT_VERSION } from './shoplistFormat';
 // utils/shareList.ts
 import * as FileSystem from 'expo-file-system';
@@ -18,6 +19,7 @@ export interface ShoplistFile {
 }
 
 export interface ExportedItem {
+  requested: Quantity;
   name: string;
   brand: string;
   masterItemId: string;
@@ -38,6 +40,7 @@ export class ShareListService {
           name: list.name,
           items: list.items.map(item => ({
             name: item.name,
+            requested: item.requested ?? ONE,
             brand: item.brand,
             masterItemId: item.masterItemId,
             variantIndex: item.variantIndex,
@@ -89,11 +92,7 @@ export class ShareListService {
     const now = Date.now();
 
     const masterItemMap = await ShoppingListStorage.findOrCreateMasterItemsFromImport(
-      list.items.map(i => ({
-        name: i.name,
-        brand: i.brand,
-        category: i.category,
-      }))
+      list.items
     );
 
     const newList: ShoppingList = {
@@ -107,6 +106,7 @@ export class ShareListService {
         if (!resolved) throw new Error('Could not match a product.');
         return {
           ...resolved,
+          requested: item.requested,
           name: item.name,
           brand: item.brand,
           category: item.category,

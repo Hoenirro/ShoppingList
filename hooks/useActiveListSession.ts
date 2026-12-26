@@ -58,10 +58,10 @@ export const useActiveListSession = (listId: string) => {
         items: currentList.items.map(item => refreshProduct(item, masterMap.get(item.masterItemId))),
       };
       const now = Date.now();
-      const { checkedItems, itemPrices } = reconcileTrip(freshList.items, activeSession);
+      const { checkedItems, itemPrices, purchases } = reconcileTrip(freshList.items, activeSession);
       current.current = {
         id: activeSession?.id ?? String(now), listId, listName: freshList.name,
-        startTime: activeSession?.startTime ?? now, items: [], checkedItems, itemPrices,
+        startTime: activeSession?.startTime ?? now, items: [], checkedItems, itemPrices, purchases,
         receiptImageUri: activeSession?.receiptImageUri,
       };
       await persist({}, freshList);

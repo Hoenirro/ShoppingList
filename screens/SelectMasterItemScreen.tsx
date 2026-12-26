@@ -1,3 +1,4 @@
+import { catalogRates, rateLabel } from '../utils/quantity';
 // screens/SelectMasterItemScreen.tsx
 import React, { useState, useCallback } from 'react';
 import { View, Text, StyleSheet, FlatList, TouchableOpacity, TextInput, Alert, Keyboard, StatusBar } from 'react-native';
@@ -79,7 +80,8 @@ export default function SelectMasterItemScreen({ route, navigation }: any) {
     const isAdded = addedItemIds.has(item.id);
     const edit = () => navigation.navigate('EditMasterItem', { itemId: item.id, returnTo: 'SelectMasterItem', listId });
     const defaultVariant = item.variants[item.defaultVariantIndex || 0];
-    const lowestPrice = item.variants.length > 0 ? Math.min(...item.variants.map(v => v.defaultPrice || 0)) : 0;
+    const unit = defaultVariant?.priceUnit;
+    const rates = catalogRates(item.variants, unit);
 
     return (
       <View style={[c.card, isAdded && { opacity: 0.7 }]}>
@@ -93,7 +95,7 @@ export default function SelectMasterItemScreen({ route, navigation }: any) {
                 {item.variants.map(v => brandLabel(v.brand)).join(', ')}
               </Text>
             </TouchableOpacity>
-            <Text style={[styles.itemPrice, { color: theme.accent }]}>From ${lowestPrice.toFixed(2)}</Text>
+            <Text style={[styles.itemPrice, { color: theme.accent }]}>From {rateLabel(rates.low, unit)}</Text>
           </View>
 
           {/* + / − toggle */}

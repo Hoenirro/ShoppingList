@@ -16,8 +16,10 @@ export const useCompletionModal = (
   const [editingActual, setEditingActual] = useState(false);
 
   const openModal = useCallback(() => {
-    const { estimated, actual } = tripTotals(list?.items ?? [], checkedItems, itemPrices);
-    setEstimatedTotal(estimated);
+    const items = list?.items ?? [];
+    const { actual } = tripTotals(items, checkedItems, itemPrices);
+    // Keep the original list estimate independent of purchases and fixed totals.
+    setEstimatedTotal(tripTotals(items, checkedItems, {}).estimated);
     setActualTotal(actual);
     setActualPaid(actual.toFixed(2));
     setCompletionModalVisible(true);

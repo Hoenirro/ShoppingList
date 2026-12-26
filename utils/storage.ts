@@ -1,3 +1,4 @@
+import { averageRate, ONE, stepQuantity, validQuantity, type Quantity } from './quantity';
 // utils/storage.ts
 import * as FileSystem from 'expo-file-system';
 import * as ImagePicker from 'expo-image-picker';
@@ -150,7 +151,7 @@ export class ShoppingListStorage {
       const now = Date.now();
       const newVariant: BrandVariant = {
         ...variant,
-        priceHistory: [{ price: variant.defaultPrice, date: now }],
+        priceHistory: [{ price: variant.defaultPrice, priceUnit: variant.priceUnit, date: now }],
         createdAt: now,
         updatedAt: now,
       };
@@ -169,14 +170,14 @@ export class ShoppingListStorage {
       if (variantIndex >= item.variants.length) return;
       const variant = item.variants[variantIndex];
       const now = Date.now();
-      if (updates.defaultPrice && updates.defaultPrice !== variant.defaultPrice) {
-        variant.priceHistory.push({ price: updates.defaultPrice, date: now });
-        const total = variant.priceHistory.reduce((sum, record) => sum + record.price, 0);
-        variant.averagePrice = total / variant.priceHistory.length;
+      if (updates.defaultPrice != null && (updates.defaultPrice !== variant.defaultPrice || updates.priceUnit && updates.priceUnit !== variant.priceUnit)) {
+        variant.priceUnit = updates.priceUnit ?? variant.priceUnit;
+        variant.priceHistory.push({ price: updates.defaultPrice, priceUnit: variant.priceUnit, date: now });
+        variant.averagePrice = averageRate(variant.priceHistory, variant.priceUnit);
       }
       if (updates.brand) variant.brand = updates.brand;
       if (updates.imageUri !== undefined) variant.imageUri = updates.imageUri;
-      if (updates.defaultPrice) variant.defaultPrice = updates.defaultPrice;
+      if (updates.defaultPrice != null) variant.defaultPrice = updates.defaultPrice;
       variant.updatedAt = now;
       item.updatedAt = now;
       await this.saveMasterItem(item);
@@ -218,7 +219,7 @@ export class ShoppingListStorage {
   }
 
   static async findOrCreateMasterItemsFromImport(
-    importedItems: { name: string; brand: string; category?: string }[]
+    importedItems: { name: string; brand: string; category?: string; requested?: Quantity }[]
   ): Promise<Map<string, { masterItemId: string; variantIndex: number }>> {
     const existingItems = await this.getAllMasterItems();
     const result = new Map<string, { masterItemId: string; variantIndex: number }>();
@@ -237,9 +238,11 @@ export class ShoppingListStorage {
         const newItem: MasterItem = {
           id: `${now}_${Math.random().toString(36).slice(2, 8)}`,
           name: imported.name.trim(),
+          preferredUnit: imported.requested?.unit,
           category: imported.category,
           variants: [{
             brand: imported.brand.trim(),
+            priceUnit: imported.requested?.unit,
             defaultPrice: 0,
             averagePrice: 0,
             priceHistory: [],
@@ -264,6 +267,7 @@ export class ShoppingListStorage {
           const now = Date.now();
           existingItem.variants.push({
             brand: imported.brand.trim(),
+            priceUnit: imported.requested?.unit,
             defaultPrice: 0,
             averagePrice: 0,
             priceHistory: [],
@@ -312,6 +316,27 @@ export class ShoppingListStorage {
     return JSON.parse(await file.text());
   }
 
+  static changeRequested(listId: string, masterItemId: string, change: Quantity | 1 | -1) {
+    return this.editList(async () => {
+      const list = await this.getList(listId);
+      const item = list.items.find(i => i.masterItemId === masterItemId);
+      if (!item) throw new Error('Missing list item');
+      const prior = item.requested ?? ONE;
+      const requested = typeof change === 'number' ? stepQuantity(prior, change) : change;
+      if (!validQuantity(requested)) throw new Error('Invalid quantity');
+      item.requested = requested;
+      await this.saveList({ ...list, updatedAt: Date.now() });
+      if (prior.unit !== requested.unit) {
+        const file = new FileSystem.File(MASTER_ITEMS_DIR, masterItemId + '.json');
+        if (file.exists) {
+          const product: MasterItem = JSON.parse(await file.text());
+          await this.saveMasterItem({ ...product, preferredUnit: requested.unit, updatedAt: Date.now() });
+        }
+      }
+      return requested;
+    });
+  }
+
   static removeFromList(listId: string, masterItemId: string) {
     return this.editList(async () => {
       const list = await this.getList(listId);
@@ -358,6 +383,8 @@ export class ShoppingListStorage {
       variantIndex,
       name: masterItem.name,
       brand: variant.brand,
+      requested: { value: 1, unit: masterItem.preferredUnit ?? ONE.unit },
+      priceUnit: variant.priceUnit,
       lastPrice: variant.defaultPrice,
       averagePrice: variant.averagePrice,
       priceAtAdd: variant.defaultPrice,
@@ -485,6 +512,7 @@ export class ShoppingListStorage {
     listId?: string,
     listName?: string,
     receiptImageUri?: string,
+    details?: Pick<PriceRecord, 'priceUnit' | 'purchased' | 'lineTotal'>,
   ): Promise<void> {
     try {
       const file = new FileSystem.File(MASTER_ITEMS_DIR, `${masterItemId}.json`);
@@ -492,13 +520,13 @@ export class ShoppingListStorage {
       const item: MasterItem = JSON.parse(await file.text());
       if (!item.variants[variantIndex]) return;
       const variant = item.variants[variantIndex];
-      const record: PriceRecord = { price, date: Date.now(), listId, listName, receiptImageUri };
+      const record: PriceRecord = { ...details, priceUnit: details?.priceUnit ?? variant.priceUnit, price, date: Date.now(), listId, listName, receiptImageUri };
       if (!variant.priceHistory) variant.priceHistory = [];
       const index = listId ? variant.priceHistory.findIndex(r => r.listId === listId) : -1;
       if (index < 0) variant.priceHistory.push(record);
       else variant.priceHistory[index] = record;
-      const total = variant.priceHistory.reduce((s, r) => s + r.price, 0);
-      variant.averagePrice = total / variant.priceHistory.length;
+      variant.priceUnit = record.priceUnit ?? variant.priceUnit;
+      variant.averagePrice = averageRate(variant.priceHistory, variant.priceUnit, price);
       variant.defaultPrice = price;
       variant.updatedAt = Date.now();
       item.updatedAt = Date.now();
@@ -517,7 +545,7 @@ export class ShoppingListStorage {
           if (!variant.priceHistory) { variant.priceHistory = []; needsSave = true; }
           if (variant.averagePrice == null) {
             variant.averagePrice = variant.priceHistory.length
-              ? variant.priceHistory.reduce((s, r) => s + r.price, 0) / variant.priceHistory.length
+              ? averageRate(variant.priceHistory, variant.priceUnit, variant.defaultPrice)
               : variant.defaultPrice;
             needsSave = true;
           }

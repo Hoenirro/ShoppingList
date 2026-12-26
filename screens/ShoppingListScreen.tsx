@@ -1,3 +1,5 @@
+import { QuantityControl } from '../components/QuantityControl';
+import { linePrice, rateLabel, type Quantity } from '../utils/quantity';
 import { refreshProduct } from '../utils/trip';
 // screens/ShoppingListScreen.tsx
 import React, { useState, useCallback, useRef, useEffect, useMemo } from 'react';
@@ -103,6 +105,7 @@ export default function ShoppingListScreen({ route, navigation }: any) {
         ...i,
         variantIndex: newVariantIndex,
         brand: newVariant.brand,
+        priceUnit: newVariant.priceUnit,
         imageUri: newVariant.imageUri,
         lastPrice: newVariant.defaultPrice ?? i.lastPrice,
         averagePrice: newVariant.averagePrice ?? i.averagePrice,
@@ -214,47 +217,59 @@ export default function ShoppingListScreen({ route, navigation }: any) {
     }
   };
 
+  const changeRequest = async (id: string, change: Quantity | 1 | -1) => {
+    try {
+      const requested = await ShoppingListStorage.changeRequested(listId, id, change);
+      setList(prev => prev && { ...prev, items: prev.items.map(i =>
+        i.masterItemId === id ? { ...i, requested } : i) });
+    } catch {
+      await loadList();
+      Alert.alert('Could not save quantity', 'Please try again.');
+    }
+  };
+
   // ── Render: current list item ────────────────────────────────────────────
   const renderListItem = ({ item }: { item: ShoppingListItem }) => {
     const master = masterItems.find(m => m.id === item.masterItemId);
     const edit = () => navigation.navigate('EditMasterItem', {
       listId, itemId: item.masterItemId, variantIndex: item.variantIndex, returnTo: 'ShoppingList',
     });
+    const estimate = linePrice(item);
     const hasMultipleBrands = (master?.variants?.length ?? 0) > 1;
     return (
       <View style={c.card}>
         <View style={styles.itemRow}>
           <ProductThumbnail name={item.name} category={item.category} imageUri={item.imageUri}
             onEdit={master ? edit : undefined} />
-          <View style={{ flex: 1, marginLeft: 12 }}>
+          <View style={styles.itemDetails}>
             <Text style={[styles.itemName, { color: theme.text }]}>{item.name}</Text>
-            <TouchableOpacity
-              disabled={!master}
-              accessibilityRole="button"
+            <TouchableOpacity disabled={!master} accessibilityRole="button"
               accessibilityLabel={hasMultipleBrands ? `Change brand of ${item.name}` : `Edit ${item.name}`}
               onPress={() => master && hasMultipleBrands ? openBrands(master) : edit()}
-              style={{ paddingVertical: 4 }}
-            >
-              <Text style={[styles.itemBrand, { color: theme.accent }]}>
-                {brandLabel(item.brand)}{master ? (hasMultipleBrands ? ' ▾' : ' ✎') : ''}
+              style={styles.itemBrand}>
+              <Text style={{ color: theme.textMuted, fontSize: 14 }}>
+                {brandLabel(item.brand)}{master ? (hasMultipleBrands ? '  ▾' : '  ✎') : ''}
               </Text>
             </TouchableOpacity>
-            <View style={styles.priceRow}>
-              <Text style={[styles.priceChip, { color: theme.accent, backgroundColor: theme.chip }]}>
-                Last ${item.lastPrice.toFixed(2)}
-              </Text>
-              <Text style={[styles.priceChip, { color: theme.textMuted, backgroundColor: theme.chip }]}>
-                Avg ${item.averagePrice.toFixed(2)}
-              </Text>
-            </View>
           </View>
-          <TouchableOpacity
-            style={[styles.actionBtn, { backgroundColor: theme.danger + '22' }]}
-            accessibilityLabel={`Remove ${item.name}`}
-            onPress={() => handleRemoveItem(item)}
-          >
-            <Text style={{ color: theme.danger, fontSize: 18, fontWeight: '700' }}>−</Text>
+          <TouchableOpacity style={styles.actionBtn} accessibilityRole="button"
+            accessibilityLabel={`Remove ${item.name}`} onPress={() => handleRemoveItem(item)}>
+            <Text style={{ color: theme.textMuted, fontSize: 17 }}>✕</Text>
           </TouchableOpacity>
+        </View>
+        <View style={styles.quantityRow}>
+          <View style={styles.quantity}>
+            <QuantityControl item={item} onChange={change => changeRequest(item.masterItemId, change)} />
+          </View>
+          <View style={styles.estimate}>
+            <Text style={[styles.total, { color: theme.text }]}>
+              {estimate == null ? '—' : '$' + estimate.toFixed(2)}
+            </Text>
+            <Text style={[styles.rate, { color: theme.textMuted }]}>
+              {estimate === item.lastPrice && (item.requested?.value ?? 1) === 1
+                ? 'Estimate' : rateLabel(item.lastPrice, item.priceUnit)}
+            </Text>
+          </View>
         </View>
       </View>
     );
@@ -295,7 +310,7 @@ export default function ShoppingListScreen({ route, navigation }: any) {
               </Text>
             </TouchableOpacity>
             {!!variant?.defaultPrice && <Text style={[styles.pickerPrice, { color: theme.accent }]}>
-              ${variant.defaultPrice.toFixed(2)}
+              {rateLabel(variant.defaultPrice, variant.priceUnit)}
             </Text>}
           </View>
 
@@ -482,20 +497,24 @@ export default function ShoppingListScreen({ route, navigation }: any) {
 
 const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', padding: 14, borderBottomWidth: 1, gap: 8 },
-  headerTitle: { fontSize: 18, fontWeight: '700' },
+  headerTitle: { fontSize: 20, fontWeight: '700', letterSpacing: -0.35 },
   headerSub: { fontSize: 13, marginTop: 2 },
-  headerBtn: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10 },
+  headerBtn: { paddingHorizontal: 12, minHeight: 44, justifyContent: 'center', borderRadius: 14 },
   headerBtnText: { fontSize: 13, fontWeight: '700' },
-  listContainer: { padding: 14, paddingBottom: 120 },
+  listContainer: { paddingHorizontal: 14, paddingTop: 4, paddingBottom: 120 },
   fabContainer: { position: 'absolute', bottom: 28, right: 22, alignItems: 'center', justifyContent: 'center' },
 
   // List items
-  itemRow: { flexDirection: 'row', alignItems: 'center' },
-  itemName: { fontSize: 16, fontWeight: '600', marginBottom: 2 },
-  itemBrand: { fontSize: 13, marginBottom: 6 },
-  priceRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  priceChip: { fontSize: 13, fontWeight: '600', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 },
-  actionBtn: { width: 44, height: 44, borderRadius: 10, justifyContent: 'center', alignItems: 'center', marginLeft: 8 },
+  itemRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  itemDetails: { flex: 1 },
+  itemName: { fontSize: 17, fontWeight: '700', letterSpacing: -0.25 },
+  itemBrand: { minHeight: 34, justifyContent: 'center' },
+  quantityRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 10, alignItems: 'center', justifyContent: 'space-between' },
+  quantity: { flexGrow: 1, flexBasis: 154, maxWidth: 216 },
+  estimate: { alignItems: 'flex-end', flexGrow: 1, flexShrink: 1, minWidth: 84 },
+  total: { fontSize: 20, fontWeight: '700', letterSpacing: -0.4, fontVariant: ['tabular-nums'] },
+  rate: { fontSize: 13, fontVariant: ['tabular-nums'], marginTop: 1 },
+  actionBtn: { width: 44, height: 44, justifyContent: 'center', alignItems: 'center' },
 
   // Scrim
   scrim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.35)', zIndex: 10 },

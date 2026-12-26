@@ -1,3 +1,4 @@
+import { quantityLabel } from '../utils/quantity';
 // screens/SessionDetailsScreen.tsx
 import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, ScrollView, Image, TouchableOpacity, Share, Alert, StatusBar, Modal, Dimensions } from 'react-native';
@@ -7,6 +8,18 @@ import { useTheme } from '../theme/ThemeContext';
 import { makeCommonStyles, makeShadow } from '../theme/theme';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
+
+function tripPrice(item: ShoppingSession['items'][number]) {
+  return item.unpriced ? 'No price' : '$' + item.price.toFixed(2);
+}
+
+function tripQuantity(item: ShoppingSession['items'][number]) {
+  if (!item.requested && !item.purchased) return '';
+  const requested = quantityLabel(item.requested);
+  if (!item.purchased) return requested;
+  const bought = quantityLabel(item.purchased);
+  return requested === bought ? bought : bought + ' · Planned ' + requested;
+}
 
 export default function SessionDetailsScreen({ route, navigation }: any) {
   const { sessionId } = route.params;
@@ -24,7 +37,7 @@ export default function SessionDetailsScreen({ route, navigation }: any) {
   const handleShare = async () => {
     if (!session) return;
     try {
-      const items = session.items.filter(i => i.checked).map(i => `• ${i.name}: $${i.price.toFixed(2)}`).join('\n');
+      const items = session.items.filter(i => i.checked).map(i => `• ${i.name}${tripQuantity(i) ? ' (' + tripQuantity(i) + ')' : ''}: ${tripPrice(i)}`).join('\n');
       await Share.share({ message: `${session.listName}\n${new Date(session.date).toLocaleString()}\nTotal: $${session.total.toFixed(2)}\n\n${items}` });
     } catch (e) { Alert.alert('Error', 'Failed to share'); }
   };
@@ -117,8 +130,11 @@ export default function SessionDetailsScreen({ route, navigation }: any) {
             <Text style={[c.sectionTitle, { color: theme.success }]}>✓ Purchased</Text>
             {checked.map(item => (
               <View key={item.masterItemId} style={[styles.itemRow, { borderBottomColor: theme.divider }]}>
-                <Text style={[styles.itemName, { color: theme.text }]}>{item.name}</Text>
-                <Text style={[styles.itemPrice, { color: theme.accent }]}>${item.price.toFixed(2)}</Text>
+                <View style={{ flex: 1, marginRight: 8 }}>
+                  <Text style={[styles.itemName, { color: theme.text }]}>{item.name}</Text>
+                  {!!tripQuantity(item) && <Text style={{ fontSize: 13, marginTop: 3, color: theme.textMuted }}>{tripQuantity(item)}</Text>}
+                </View>
+                <Text style={[styles.itemPrice, { color: theme.accent }]}>{tripPrice(item)}</Text>
               </View>
             ))}
           </>
@@ -128,8 +144,11 @@ export default function SessionDetailsScreen({ route, navigation }: any) {
             <Text style={[c.sectionTitle, { color: theme.textSubtle, marginTop: checked.length > 0 ? 16 : 0 }]}>○ Not Purchased</Text>
             {unchecked.map(item => (
               <View key={item.masterItemId} style={[styles.itemRow, { borderBottomColor: theme.divider }]}>
-                <Text style={[styles.itemName, { color: theme.textSubtle, textDecorationLine: 'line-through' }]}>{item.name}</Text>
-                <Text style={[styles.itemPrice, { color: theme.textSubtle }]}>${item.price.toFixed(2)}</Text>
+                <View style={{ flex: 1, marginRight: 8 }}>
+                  <Text style={[styles.itemName, { color: theme.textSubtle, textDecorationLine: 'line-through' }]}>{item.name}</Text>
+                  {!!tripQuantity(item) && <Text style={{ fontSize: 13, marginTop: 3, color: theme.textMuted }}>{tripQuantity(item)}</Text>}
+                </View>
+                <Text style={[styles.itemPrice, { color: theme.textSubtle }]}>{tripPrice(item)}</Text>
               </View>
             ))}
           </>

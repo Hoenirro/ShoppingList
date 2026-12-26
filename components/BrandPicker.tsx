@@ -1,3 +1,4 @@
+import { rateAmount } from '../utils/quantity';
 import React from 'react';
 import { Image, Modal, Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -44,6 +45,7 @@ export function BrandPicker({ product, selectedIndex, currentPrice, onSelect, on
               const selected = index === selectedIndex;
               const price = selected ? currentPrice ?? variant.defaultPrice : variant.defaultPrice;
               const label = brandLabel(variant.brand);
+              const suffix = selected && currentPrice != null ? ' total' : '/' + (variant.priceUnit ?? 'pc');
               return (
                 <TouchableOpacity key={index}
                   accessibilityRole={adding ? 'button' : 'radio'}
@@ -66,7 +68,7 @@ export function BrandPicker({ product, selectedIndex, currentPrice, onSelect, on
                   )}
                   <View style={styles.description}>
                     <Text style={[styles.brand, { color: theme.text }]}>{label}</Text>
-                    <Text style={[styles.price, { color: theme.textMuted }]}>${price.toFixed(2)}</Text>
+                    <Text style={[styles.price, { color: theme.textMuted }]}>{rateAmount(price)}{suffix}</Text>
                   </View>
                   <View style={[styles.marker, { borderColor: selected || adding ? theme.accent : theme.border,
                     backgroundColor: selected ? theme.accent : 'transparent' }]}>
