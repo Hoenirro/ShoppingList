@@ -1,3 +1,4 @@
+import { catalogRates, rateLabel } from '../utils/quantity';
 // screens/ItemManagerScreen.tsx
 import React, { useState, useCallback } from 'react';
 import { View, Text, StyleSheet, FlatList, TouchableOpacity, Alert, TextInput, StatusBar } from 'react-native';
@@ -38,8 +39,8 @@ export default function ItemManagerScreen({ navigation }: any) {
 
   const renderItem = ({ item }: { item: MasterItem }) => {
     const defaultVariant = item.variants[item.defaultVariantIndex || 0];
-    const lowestPrice = Math.min(...item.variants.map(v => v.defaultPrice || 0));
-    const avgPrice = item.variants.reduce((s, v) => s + (v.averagePrice || 0), 0) / item.variants.length;
+    const unit = defaultVariant?.priceUnit;
+    const rates = catalogRates(item.variants, unit);
 
     return (
       <View style={[c.card, styles.itemRow]}>
@@ -52,10 +53,10 @@ export default function ItemManagerScreen({ navigation }: any) {
           </Text>
           <View style={styles.priceRow}>
             <Text style={[styles.priceTag, { color: theme.accent, backgroundColor: theme.chip }]}>
-              From ${lowestPrice.toFixed(2)}
+              From {rateLabel(rates.low, unit)}
             </Text>
             <Text style={[styles.priceTag, { color: theme.textMuted, backgroundColor: theme.chip }]}>
-              Avg ${avgPrice.toFixed(2)}
+              Avg {rateLabel(rates.average, unit)}
             </Text>
           </View>
         </View>

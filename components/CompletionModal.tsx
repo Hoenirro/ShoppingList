@@ -14,6 +14,7 @@ interface CompletionModalProps {
   actualPaid: string;
   editingActual: boolean;
   checkedCount: number;
+  unpricedCount: number;
   totalItems: number;
   receiptImage: string | null;
   theme: any;
@@ -33,6 +34,7 @@ export const CompletionModal = ({
   actualPaid,
   editingActual,
   checkedCount,
+  unpricedCount,
   totalItems,
   receiptImage,
   theme,
@@ -61,7 +63,7 @@ export const CompletionModal = ({
 
             <View style={[styles.summaryBox, { backgroundColor: theme.chip }, c.panelBorder]}>
               <View style={[c.spaceBetween, { flexWrap: 'wrap' }]}>
-                <Text style={[styles.summaryLabel, { color: theme.textMuted }]}>Estimated</Text>
+                <Text style={[styles.summaryLabel, { color: theme.textMuted }]}>List estimate</Text>
                 <Text style={[styles.summaryValue, { color: theme.text }]}>${(estimatedTotal || 0).toFixed(2)}</Text>
               </View>
               <View style={c.divider} />
@@ -95,6 +97,12 @@ export const CompletionModal = ({
                   ${Math.abs(estimatedTotal - paid).toFixed(2)}
                 </Text>
               </View>
+              {unpricedCount > 0 && (
+                <Text style={{ color: theme.text, marginTop: 10 }}>
+                  {unpricedCount} checked {unpricedCount === 1 ? 'item has' : 'items have'} no matching unit price.
+                  {' '}Enter the receipt total above or go back to set item totals.
+                </Text>
+              )}
               <Text style={[styles.itemSummary, { color: theme.textSubtle }]}>
                 {checkedCount} of {totalItems} items purchased
               </Text>

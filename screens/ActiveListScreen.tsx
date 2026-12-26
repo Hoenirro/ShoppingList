@@ -1,5 +1,6 @@
+import { linePrice, ONE, stepQuantity, type Quantity } from '../utils/quantity';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { amount, tripTotals, reconcileTrip } from '../utils/trip';
+import { amount, tripTotals, reconcileTrip, tripLine, checkoutRate } from '../utils/trip';
 import { ShoppingBanner, useAds } from '../components/Ads';
 // screens/ActiveListScreen.tsx (refactored)
 import React, { useEffect, useCallback, useMemo, useState, useRef } from 'react';
@@ -145,7 +146,7 @@ export default function ActiveListScreen({ route, navigation }: any) {
           }}
           style={{ marginRight: 16 }}
         >
-          <Text style={{ color: theme.danger, fontSize: 15, fontWeight: '600' }}>Exit</Text>
+          <Text style={{ color: theme.headerTint, fontSize: 15, fontWeight: '600' }}>Exit</Text>
         </TouchableOpacity>
       ),
     });
@@ -183,7 +184,7 @@ export default function ActiveListScreen({ route, navigation }: any) {
       const prices = { ...session.itemPrices };
       if (uncheck) delete checks[key];
       else {
-        const price = prices[key] ?? item.lastPrice;
+        const price = prices[key] ?? linePrice(item) ?? 0;
         prices[key] = price;
         checks[key] = { checked: true, price, checkedAt: Date.now() };
       }
@@ -207,6 +208,7 @@ export default function ActiveListScreen({ route, navigation }: any) {
         ...i,
         variantIndex: newVariantIndex,
         brand: newVariant.brand,
+        priceUnit: newVariant.priceUnit,
         imageUri: newVariant.imageUri,
         lastPrice: newVariant.defaultPrice ?? i.lastPrice,
         averagePrice: newVariant.averagePrice ?? i.averagePrice,
@@ -225,9 +227,21 @@ export default function ActiveListScreen({ route, navigation }: any) {
 
   const handlePriceTap = useCallback((item: ShoppingListItem) => {
     const key = getItemKey(item);
-    const current = itemPrices[key] ?? item.lastPrice;
-    startEditing(key, current);
+    startEditing(key, itemPrices[key] ?? linePrice(item) ?? 0);
   }, [getItemKey, itemPrices, startEditing]);
+
+  const changePurchase = useCallback((item: ShoppingListItem, change: Quantity | 1 | -1, total?: number) => {
+    const session = current.current;
+    const items = listRef.current?.items;
+    if (!session || !items) return;
+    const id = item.masterItemId;
+    const prior = session.purchases?.[id];
+    const next = typeof change === 'number'
+      ? { ...prior, quantity: stepQuantity(prior?.quantity ?? item.requested ?? ONE, change) }
+      : { quantity: change, total };
+    const purchases = { ...session.purchases, [id]: next };
+    void persist(reconcileTrip(items, { ...session, purchases }));
+  }, [current, listRef, persist]);
 
   const handlePriceCommit = useCallback(async (item: ShoppingListItem) => {
     const key = getItemKey(item);
@@ -237,9 +251,13 @@ export default function ActiveListScreen({ route, navigation }: any) {
       Alert.alert('Invalid price', 'Use a positive amount or zero with up to two decimals.');
       return;
     }
+    const prior = current.current?.purchases?.[item.masterItemId];
+    const original = linePrice(item, prior);
+    if (price === original || (original == null && !editingValue.trim())) return;
+    const purchases = { ...current.current?.purchases, [item.masterItemId]: { ...prior, total: price } };
     const checks = { ...current.current?.checkedItems };
     if (checks[key]) checks[key] = { ...checks[key], price };
-    await persist({ checkedItems: checks, itemPrices: { ...current.current?.itemPrices, [key]: price } });
+    await persist({ purchases, checkedItems: checks, itemPrices: { ...current.current?.itemPrices, [key]: price } });
   }, [getItemKey, editingValue, persist, current, stopEditing]);
 
   const handleEditItem = useCallback((item: ShoppingListItem) => {
@@ -282,7 +300,8 @@ export default function ActiveListScreen({ route, navigation }: any) {
     }
     saving.current = true;
     try {
-      const sessionId = current.current.id;
+      const active = current.current;
+      const sessionId = active.id;
 
       const session = {
         id: sessionId,
@@ -292,38 +311,18 @@ export default function ActiveListScreen({ route, navigation }: any) {
         total: paid,
         calculatedTotal: estimatedTotal,
         receiptImageUri: receiptImage || undefined,
-        items: list.items.map(item => ({
-          masterItemId: item.masterItemId,
-          variantIndex: item.variantIndex,
-          name: item.name,
-          brand: item.brand,
-          category: item.category?.trim() || null,
-          price: itemPrices[getItemKey(item)] ?? item.lastPrice,
-          checked: checkedItems[getItemKey(item)]?.checked || false,
-        })),
+        items: list.items.map(item => tripLine(item, active)),
       };
 
-      // Update prices on master items and stamp session ID
-      for (const item of list.items) {
-        const key = getItemKey(item);
-        const price = itemPrices[key];
-        if (checkedItems[key]?.checked && price !== undefined) {
-          await ShoppingListStorage.addPriceToHistory(
-            item.masterItemId, item.variantIndex, price, sessionId, list.name, receiptImage || undefined,
-          );
-        }
+      const updatedList = { ...list, updatedAt: Date.now(), items: [...list.items] };
+      for (const [index, item] of list.items.entries()) {
+        const rate = checkoutRate(item, active);
+        if (!rate) continue;
+        await ShoppingListStorage.addPriceToHistory(
+          item.masterItemId, item.variantIndex, rate.price, sessionId, list.name, receiptImage || undefined, rate,
+        );
+        updatedList.items[index] = { ...item, lastPrice: rate.price, priceUnit: rate.priceUnit };
       }
-
-      // Write the actual paid prices back to the shopping list so lastPrice is fresh next trip
-      const updatedList = {
-        ...list,
-        updatedAt: Date.now(),
-        items: list.items.map(item => {
-          const key = getItemKey(item);
-          const price = itemPrices[key];
-          return checkedItems[key]?.checked && price !== undefined ? { ...item, lastPrice: price } : item;
-        }),
-      };
       await ShoppingListStorage.saveList(updatedList);
 
       await ShoppingListStorage.saveSession(session);
@@ -334,7 +333,7 @@ export default function ActiveListScreen({ route, navigation }: any) {
     } finally {
       saving.current = false;
     }
-  }, [current, list, actualPaid, estimatedTotal, receiptImage, itemPrices, checkedItems, getItemKey, navigation]);
+  }, [current, list, actualPaid, estimatedTotal, receiptImage, navigation]);
 
   // Render item
   const renderItem = useCallback(({ item, index }: { item: ShoppingListItem; index: number }) => {
@@ -342,7 +341,7 @@ export default function ActiveListScreen({ route, navigation }: any) {
     const isChecked = checkedItems[key]?.checked || false;
     const isPending = !!pendingChecks[key];
     const pendingProgress = pendingChecks[key]?.progress;
-    const price = itemPrices[key] ?? item.lastPrice;
+    const price = itemPrices[key] ?? linePrice(item) ?? 0;
     const isEditing = editingKey === key;
     const showDivider = !grid && index === unchecked.length && checked.length > 0 && unchecked.length > 0;
     const isMoving = !!movingItems[key];
@@ -358,6 +357,8 @@ export default function ActiveListScreen({ route, navigation }: any) {
           isPending={isPending}
           pendingProgress={pendingProgress}
           price={price}
+          purchase={current.current?.purchases?.[item.masterItemId]}
+          onQuantityChange={(change, total) => changePurchase(item, change, total)}
           isEditing={isEditing}
           editingValue={editingValue}
           showDivider={showDivider}
@@ -381,7 +382,7 @@ export default function ActiveListScreen({ route, navigation }: any) {
     unchecked.length, checked.length, checkedCount, movingItems,
     masterItems,
     theme, c, handleToggleCheck, handlePriceTap, handlePriceCommit,
-    handleEditItem, updateEditingValue, getItemKey
+    handleEditItem, updateEditingValue, getItemKey, changePurchase, current
   ]);
 
   if (isLoading || !list) {
@@ -444,7 +445,7 @@ export default function ActiveListScreen({ route, navigation }: any) {
 
       {brandItem && brandProduct && (
         <BrandPicker product={brandProduct} selectedIndex={brandItem.variantIndex}
-          currentPrice={itemPrices[getItemKey(brandItem)] ?? brandItem.lastPrice}
+          currentPrice={current.current?.purchases?.[brandItem.masterItemId]?.total}
           onSelect={index => handleSwitchVariant(brandItem, index)}
           onEdit={() => handleEditItem(brandItem)}
           onClose={() => setBrandItemId(null)}
@@ -459,6 +460,7 @@ export default function ActiveListScreen({ route, navigation }: any) {
         actualPaid={actualPaid}
         editingActual={editingActual}
         checkedCount={checkedCount}
+        unpricedCount={checked.filter(i => linePrice(i, current.current?.purchases?.[i.masterItemId]) == null).length}
         totalItems={list.items.length}
         receiptImage={receiptImage}
         theme={theme}

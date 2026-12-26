@@ -1,3 +1,5 @@
+import { UnitButton } from '../components/QuantityControl';
+import { averageRate, type Unit } from '../utils/quantity';
 import { brandLabel } from '../utils/brands';
 import { amount } from '../utils/trip';
 // screens/EditMasterItemScreen.tsx
@@ -21,6 +23,8 @@ export default function EditMasterItemScreen({ route, navigation }: any) {
 
   const [productName, setProductName] = useState<string>(initialName ?? '');
   const [category, setCategory] = useState<string | undefined>(undefined);
+  const [preferredUnit, setPreferredUnit] = useState<Unit>('pc');
+  const [priceUnit, setPriceUnit] = useState<Unit>('pc');
   const [variants, setVariants] = useState<BrandVariant[]>(() => {
     if (isEditing) return [];
     const now = Date.now();
@@ -54,9 +58,10 @@ export default function EditMasterItemScreen({ route, navigation }: any) {
     if (variants.length > 0 && selectedVariantIndex < variants.length) {
       const v = variants[selectedVariantIndex];
       setCurrentBrand(v.brand === 'no-brand' ? '' : v.brand);
-      setCurrentPrice(v.defaultPrice.toString());
+      setCurrentPrice(String(+v.defaultPrice.toFixed(6)));
+      setPriceUnit(v.priceUnit ?? 'pc');
       setCurrentImageUri(v.imageUri || '');
-    } else { setCurrentBrand(''); setCurrentPrice(''); setCurrentImageUri(''); }
+    } else { setPriceUnit(preferredUnit); setCurrentBrand(''); setCurrentPrice(''); setCurrentImageUri(''); }
   }, [selectedVariantIndex, variants]);
 
   const loadItem = async () => {
@@ -66,6 +71,7 @@ export default function EditMasterItemScreen({ route, navigation }: any) {
       setOriginalItem(item);
       setProductName(item.name);
       setCategory(item.category);
+      setPreferredUnit(item.preferredUnit ?? 'pc');
       setVariants(item.variants || []);
       setSelectedVariantIndex(item.variants[variantIndex] ? variantIndex : item.defaultVariantIndex || 0);
       setShowBrandForm(true);
@@ -74,7 +80,9 @@ export default function EditMasterItemScreen({ route, navigation }: any) {
 
   const withDraft = (): BrandVariant[] | undefined => {
     if (!showBrandForm || (isNewBrand && !currentBrand.trim() && !currentPrice && !currentImageUri)) return variants;
-    const price = amount(currentPrice || '0');
+    const previous = variants[selectedVariantIndex];
+    const price = previous && currentPrice === String(+previous.defaultPrice.toFixed(6))
+      ? previous.defaultPrice : amount(currentPrice || '0');
     if (price == null) {
       Alert.alert('Invalid price', 'Enter zero or a positive price with up to two decimals.');
       return;
@@ -85,16 +93,16 @@ export default function EditMasterItemScreen({ route, navigation }: any) {
       Alert.alert('Brand already exists', 'Choose the existing brand or enter another name.');
       return;
     }
-    const previous = variants[selectedVariantIndex];
-    if (previous && previous.brand === brand && previous.defaultPrice === price &&
+    if (previous && (previous.priceUnit ?? 'pc') === priceUnit && previous.brand === brand && previous.defaultPrice === price &&
         (previous.imageUri ?? '') === currentImageUri) return variants;
     const now = Date.now();
     const history = [...(previous?.priceHistory ?? [])];
-    if (price !== previous?.defaultPrice && (previous || price > 0)) history.push({ price, date: now });
+    if ((price !== previous?.defaultPrice || priceUnit !== (previous?.priceUnit ?? 'pc')) &&
+        (price > 0 || previous?.defaultPrice)) history.push({ price, priceUnit, date: now });
     const next = [...variants];
     next[selectedVariantIndex] = {
-      ...previous, brand, defaultPrice: price, priceHistory: history,
-      averagePrice: history.length ? history.reduce((sum, r) => sum + r.price, 0) / history.length : price,
+      ...previous, brand, priceUnit, defaultPrice: price, priceHistory: history,
+      averagePrice: averageRate(history, priceUnit, price),
       imageUri: currentImageUri || undefined, createdAt: previous?.createdAt ?? now, updatedAt: now,
     };
     return next;
@@ -146,7 +154,7 @@ export default function EditMasterItemScreen({ route, navigation }: any) {
       if (isEditing && originalItem) {
         // ── Editing existing item ──────────────────────────────────────────
         await ShoppingListStorage.saveMasterItem({
-          ...originalItem, name: productName.trim(), category,
+          ...originalItem, name: productName.trim(), category, preferredUnit,
           variants: finalVariants, defaultVariantIndex: Math.min(selectedVariantIndex, finalVariants.length - 1), updatedAt: now,
         });
         if (listId && mode === 'addToList') {
@@ -161,7 +169,7 @@ export default function EditMasterItemScreen({ route, navigation }: any) {
 
         const selected = finalVariants[Math.min(selectedVariantIndex, finalVariants.length - 1)];
         const product = existing ?? {
-          id: String(now), name: productName.trim(), category, variants: finalVariants,
+          id: String(now), name: productName.trim(), category, preferredUnit, variants: finalVariants,
           defaultVariantIndex: Math.min(selectedVariantIndex, finalVariants.length - 1),
           createdAt: now, updatedAt: now,
         };
@@ -257,6 +265,17 @@ export default function EditMasterItemScreen({ route, navigation }: any) {
         </TouchableOpacity>
       </View>
 
+      <View style={styles.section}>
+        <UnitButton label="Default list unit" unit={preferredUnit} choose={unit => {
+          setPreferredUnit(unit);
+          if (!isEditing && !isNewBrand && variants.length === 1 && !variants[0].defaultPrice &&
+              !Number(currentPrice) && priceUnit === preferredUnit) {
+            setPriceUnit(unit);
+            if (!showBrandForm) setVariants([{ ...variants[0], priceUnit: unit }]);
+          }
+        }} />
+      </View>
+
       <Text style={c.label}>Brand (optional)</Text>
       <View style={styles.tabs}>
         {variants.map((v, i) => {
@@ -308,7 +327,8 @@ export default function EditMasterItemScreen({ route, navigation }: any) {
             placeholder={isNewBrand ? "Brand name" : "Generic"} placeholderTextColor={theme.placeholder} />
         </View>
         <View style={styles.section}>
-          <Text style={c.label}>Price (optional)</Text>
+          <UnitButton label="Price per" unit={priceUnit} choose={setPriceUnit} />
+          <Text style={[c.label, { marginTop: 10 }]}>Price per {priceUnit} (optional)</Text>
           <TextInput style={c.input} value={currentPrice} selectTextOnFocus onChangeText={setCurrentPrice}
             placeholder="0.00" placeholderTextColor={theme.placeholder} keyboardType="decimal-pad" />
         </View>

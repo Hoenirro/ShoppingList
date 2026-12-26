@@ -1,3 +1,6 @@
+import { QuantityControl } from './QuantityControl';
+import { linePrice, rateLabel, type Quantity } from '../utils/quantity';
+import type { Purchase } from '../types';
 // components/ShoppingListRow.tsx
 import React, { memo } from 'react';
 import {
@@ -15,6 +18,8 @@ interface ShoppingListRowProps {
   isPending: boolean;
   pendingProgress: Animated.Value | undefined;
   price: number;
+  purchase?: Purchase;
+  onQuantityChange: (change: Quantity | 1 | -1, total?: number) => void;
   isEditing: boolean;
   editingValue: string;
   showDivider: boolean;
@@ -45,6 +50,7 @@ export const ShoppingListRow = memo(({
   theme,
   c,
   onToggleCheck,
+  purchase, onQuantityChange,
   onPriceTap,
   onPriceChange,
   onPriceCommit,
@@ -67,6 +73,9 @@ export const ShoppingListRow = memo(({
     }),
   } : {};
 
+  const showRate = isEditing || purchase?.total != null ||
+    ((purchase?.quantity ?? item.requested)?.value ?? 1) !== 1 || (item.priceUnit ?? 'pc') !== 'pc' ||
+    linePrice(item, purchase) == null;
   const hasMultipleBrands = (masterItem?.variants.length ?? 0) > 1;
   const thumbnail = (
     <ProductThumbnail name={item.name} category={item.category} imageUri={item.imageUri}
@@ -138,7 +147,13 @@ export const ShoppingListRow = memo(({
                 )}
               </TouchableOpacity>
             )}
+            <View pointerEvents={isPending ? 'none' : 'auto'} style={isPending && { opacity: 0.45 }}>
+              <QuantityControl item={item} shopping purchase={purchase} onChange={onQuantityChange} />
+            </View>
             <View style={grid && styles.gridFooter}>
+              {showRate && <Text style={{ marginTop: 5, color: theme.textMuted, fontSize: 13 }}>
+                {isEditing ? 'Item total' : purchase?.total != null ? 'Fixed total' : rateLabel(item.lastPrice, item.priceUnit)}
+              </Text>}
               {isEditing ? (
                 <TextInput
                   accessibilityLabel={`Price of ${item.name}`}
@@ -156,7 +171,9 @@ export const ShoppingListRow = memo(({
                   accessibilityLabel={`Edit price of ${item.name}, ${price.toFixed(2)}`}
                   onPress={onPriceTap}
                   style={[styles.priceChip, grid ? styles.gridPrice : { backgroundColor: isChecked ? theme.surface : theme.chip }]}>
-                  <Text style={[styles.priceChipText, grid && styles.gridPriceText, { color: theme.text }]}>${price.toFixed(2)}</Text>
+                  <Text style={[styles.priceChipText, grid && styles.gridPriceText, { color: theme.text }]}>
+                    {linePrice(item, purchase) == null ? 'Set total' : '$' + price.toFixed(2)}
+                  </Text>
                   <Text style={[styles.priceEditHint, { color: theme.accent }, grid && {
                     backgroundColor: isChecked ? theme.surface : theme.chip, borderRadius: 8, paddingHorizontal: 6, paddingVertical: 3,
                   }]}>✎</Text>
@@ -191,7 +208,7 @@ const styles = StyleSheet.create({
   gridBrand: { justifyContent: 'space-between' },
   gridFooter: { paddingTop: 3 },
   gridPrice: { width: '100%', paddingHorizontal: 0, minHeight: 40, justifyContent: 'space-between' },
-  gridPriceText: { fontSize: 18, fontVariant: ['tabular-nums'] },
+  gridPriceText: { flexShrink: 1, fontSize: 18, fontVariant: ['tabular-nums'] },
   checkMark: { fontSize: 20, fontWeight: '700' },
   brandControl: { minHeight: 32, flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 3 },
   undo: { minHeight: 32, justifyContent: 'center', marginBottom: 3 },

@@ -1,4 +1,14 @@
+import type { Unit, Quantity } from './utils/quantity';
+
+export interface Purchase {
+  quantity?: Quantity;
+  total?: number; // Explicit line total, including zero. Absent means calculate from the rate.
+}
+
 export interface PriceRecord {
+  priceUnit?: Unit;
+  purchased?: Quantity;
+  lineTotal?: number;
   price: number;
   date: number;
   listId?: string;
@@ -7,6 +17,7 @@ export interface PriceRecord {
 }
 
 export interface MasterItem {
+  preferredUnit?: Unit;
   id: string;
   name: string;
   variants: BrandVariant[];
@@ -17,6 +28,7 @@ export interface MasterItem {
 }
 
 export interface BrandVariant {
+  priceUnit?: Unit;
   brand: string;
   defaultPrice: number;
   averagePrice: number;
@@ -27,6 +39,8 @@ export interface BrandVariant {
 }
 
 export interface ShoppingListItem {
+  requested?: Quantity;
+  priceUnit?: Unit;
   masterItemId: string;
   variantIndex: number;
   name: string;
@@ -60,7 +74,10 @@ export interface ShoppingSession {
     variantIndex: number;
     name: string;
     brand: string;
-    price: number;
+    price: number; // Line total
+    unpriced?: boolean;
+    requested?: Quantity;
+    purchased?: Quantity;
     category?: string | null; // Missing on older trips, null when uncategorized at checkout.
     checked: boolean;
   }[];
@@ -71,6 +88,7 @@ export interface ActiveSession {
   listId: string;
   listName: string;
   startTime: number;
+  purchases?: Record<string, Purchase>;
   itemPrices?: Record<string, number>;
   items: {
     masterItemId: string;
@@ -78,6 +96,8 @@ export interface ActiveSession {
     name: string;
     brand: string;
     lastPrice: number;
+    priceUnit?: Unit;
+    requested?: Quantity;
     checked: boolean;
     price?: number;
     imageUri?: string;

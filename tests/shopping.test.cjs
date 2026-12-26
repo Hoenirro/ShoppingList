@@ -17,8 +17,10 @@ function load(name, dependencies = {}, extension = '.ts') {
   return exports;
 }
 
-const { amount, restorePrices, tripTotals, reconcileTrip } = load('utils/trip');
-const format = load('utils/shoplistFormat');
+const qty = load('utils/quantity');
+const trip = load('utils/trip', { './quantity': qty });
+const { amount, restorePrices, tripTotals, reconcileTrip } = trip;
+const format = load('utils/shoplistFormat', { './quantity': qty });
 
 function sandbox() {
   const files = new Map();
@@ -42,10 +44,10 @@ function sandbox() {
   }
   const fs = { File, Directory, Paths: { document: new Directory('file:///docs'), cache: new Directory('file:///tmp') } };
   const storage = load('utils/storage', {
-    'expo-file-system': fs, 'expo-image-picker': {}, 'expo-image-manipulator': {},
+    './quantity': qty, 'expo-file-system': fs, 'expo-image-picker': {}, 'expo-image-manipulator': {},
   });
   const { ShareListService } = load('utils/shareList', {
-    'expo-file-system': fs, 'expo-sharing': {}, 'expo-document-picker': {},
+    './quantity': qty, 'expo-file-system': fs, 'expo-sharing': { isAvailableAsync: async () => true, shareAsync: async () => {} }, 'expo-document-picker': {},
     './shoplistFormat': format, './storage': storage,
   });
   return { store: storage.ShoppingListStorage, ShareListService, files };
@@ -133,7 +135,7 @@ test('saving a trip twice does not double its price history', async () => {
 });
 
 test('brand selection survives an earlier variant being removed', () => {
-  const { refreshProduct } = load('utils/trip');
+  const { refreshProduct } = trip;
   const item = { brand: 'B', variantIndex: 1, lastPrice: 5 };
   const product = { variants: [{ brand:'B', defaultPrice:0 }, { brand:'C', defaultPrice:10 }] };
   const fresh = refreshProduct(item, product);
@@ -240,6 +242,7 @@ test('checked items expose price, edit and brand controls in both layouts', () =
     'react-native': { View: 'view', Text: 'text', TouchableOpacity: 'button',
       Animated: { View: 'view' }, StyleSheet: { create: styles => styles } },
     './ProductThumbnail': { ProductThumbnail: 'thumbnail' },
+    './QuantityControl': { QuantityControl: 'quantity' }, '../utils/quantity': qty,
     '../utils/brands': load('utils/brands'),
   }, '.tsx');
   for (const grid of [false, true]) {
@@ -248,7 +251,7 @@ test('checked items expose price, edit and brand controls in both layouts', () =
       const variants = [{ brand: 'no-brand', defaultPrice: 0 }];
       if (multiple) variants.push({ brand: 'Local', defaultPrice: 4 });
       const row = ShoppingListRow.type({
-        grid, item: { name: 'Tea', variantIndex: 0, brand: 'no-brand' },
+        grid, item: { name: 'Tea', variantIndex: 0, brand: 'no-brand', lastPrice: 0 },
         isChecked: true, price: 0, theme: {}, c: {}, masterItem: { variants },
         onEditItem: () => calls.push('edit'), onPriceTap: () => calls.push('price'),
         onBrandTap: () => calls.push('brands'),
@@ -280,6 +283,7 @@ test('brand popup shows the actual price and supports switching, adding, editing
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
     '../theme/ThemeContext': { useTheme: () => ({ theme: {} }) },
     '../utils/brands': load('utils/brands'),
+    '../utils/quantity': qty,
     '../utils/categories': { getCategoryEmoji: () => 'T' },
   }, '.tsx');
   const product = { name: 'Tea', variants: [
@@ -542,4 +546,195 @@ test('theme provider restores custom colors and replaces retired selections with
   const light = await start();
   assert.equal(light.themeId, 'blush');
   assert.deepEqual(light.colors, colors);
+});
+
+const measure = (value, unit = 'pc') => ({ value, unit });
+const apples = {
+  masterItemId: 'apple', name: 'Apples', variantIndex: 0, brand: 'A',
+  lastPrice: 3.8, priceUnit: 'kg', requested: measure(3),
+};
+
+test('exact amounts support local decimal separators and all listed units, without negative or zero quantities', () => {
+  for (const [, group] of qty.UNIT_GROUPS) {
+    for (const unit of group) assert.deepEqual(qty.parseQuantity(' 0,125 ', unit), measure(0.125, unit));
+  }
+  for (const text of ['1.0001', '0', '-1', '1e2', '9999999', '1,2.3', '']) {
+    assert.equal(qty.parseQuantity(text, 'kg'), undefined);
+  }
+  assert.deepEqual(qty.stepQuantity(measure(1), -1), measure(1));
+  assert.deepEqual(qty.stepQuantity(measure(0.1, 'L'), 1), measure(1.1, 'L'));
+});
+
+test('unit pricing converts compatible measures and never guesses from count or package to weight', () => {
+  assert.equal(qty.linePrice(apples), undefined);
+  assert.equal(qty.linePrice(apples, { quantity: measure(650, 'g') }), 2.47);
+  assert.equal(qty.linePrice(apples, { quantity: measure(1, 'bag') }), undefined);
+  assert.equal(qty.linePrice(apples, { total: 0 }), 0);
+  assert.equal(qty.linePrice({ lastPrice: 2.99, priceUnit: 'L', requested: measure(500, 'mL') }), 1.5);
+  assert.equal(qty.linePrice({ lastPrice: 4, priceUnit: 'dozen', requested: measure(6) }), 2);
+  assert.equal(qty.linePrice({ lastPrice: 12, priceUnit: 'lb', requested: measure(8, 'oz') }), 6);
+  assert.equal(qty.linePrice({ lastPrice: 0, requested: measure(2) }), 0);
+  assert.equal(qty.linePrice({ lastPrice: 7 }), 7);
+});
+
+test('planned quantities persist, rapid changes accumulate and later lists remember just the unit', async () => {
+  const { store } = sandbox();
+  for (const id of ['a', 'b']) await store.saveList({ id, items: [] });
+  await store.quickAdd('a', 'Yogurt');
+  const [row] = (await store.getList('a')).items;
+  assert.deepEqual(row.requested, qty.ONE);
+  await store.changeRequested('a', row.masterItemId, measure(0.25, 'kg'));
+  await Promise.all([1, 1, 1, -1].map(n => store.changeRequested('a', row.masterItemId, n)));
+  assert.deepEqual((await store.getList('a')).items[0].requested, measure(2.25, 'kg'));
+  await store.quickAdd('b', 'Yogurt');
+  assert.deepEqual((await store.getList('b')).items[0].requested, measure(1, 'kg'));
+  await assert.rejects(store.changeRequested('a', row.masterItemId, measure(-3)));
+});
+
+test('checkout retains planned pieces, purchased grams and unit rate across restarts', async () => {
+  const { store } = sandbox();
+  const session = {
+    listId: 'groceries', items: [apples], purchases: { apple: { quantity: measure(650, 'g') } },
+    checkedItems: { apple_0: { checked: true, checkedAt: 99 } },
+  };
+  await store.saveActiveSession({ ...session, ...reconcileTrip([apples], session) });
+  const loaded = await store.getActiveSession(session.listId);
+  const resumed = reconcileTrip([apples], loaded);
+  assert.equal(resumed.itemPrices.apple_0, 2.47);
+  assert.equal(tripTotals([apples], resumed.checkedItems, resumed.itemPrices).actual, 2.47);
+  const snapshot = trip.tripLine(apples, loaded);
+  assert.deepEqual(snapshot.requested, measure(3));
+  assert.deepEqual(snapshot.purchased, measure(650, 'g'));
+  assert.equal(snapshot.price, 2.47);
+  assert.equal(trip.checkoutRate(apples, loaded).price, 3.8);
+  assert.equal(trip.checkoutRate(apples, { ...loaded, checkedItems: {} }), undefined);
+  assert.equal(trip.tripLine(apples, { ...loaded, checkedItems: {} }).purchased, undefined);
+  const other = { ...apples, variantIndex: 1, brand: 'B', lastPrice: 6 };
+  loaded.purchases.apple.total = 0;
+  assert.equal(reconcileTrip([apples], loaded).itemPrices.apple_0, 0);
+  const switched = reconcileTrip([other], loaded);
+  assert.equal(switched.itemPrices.apple_1, 3.9);
+  assert.equal(switched.checkedItems.apple_1.checkedAt, 99);
+});
+
+test('a manual total stays fixed and price history averages comparable units only', async () => {
+  const { store } = sandbox();
+  const milk = { masterItemId: 'milk', variantIndex: 0, priceUnit: 'carton', lastPrice: 6, requested: measure(2, 'carton') };
+  await store.saveMasterItem({ id: 'milk', name: 'Milk', variants: [{ priceHistory: [{ price: 1 }, { price: 18, priceUnit: 'pack' }] }] });
+  assert.equal(qty.linePrice(milk), 12);
+  const rate = qty.purchaseRate(milk, { total: 10 });
+  assert.equal(rate.price, 5);
+  assert.equal(qty.linePrice(milk, { quantity: measure(4, 'carton'), total: 10 }), 10);
+  assert.equal(qty.purchaseRate(milk, { total: 0 }).price, 0);
+  for (let retry = 0; retry < 2; retry++) {
+    await store.addPriceToHistory('milk', 0, rate.price, 't1', 'Weekly', undefined, rate);
+  }
+  const [variant] = (await store.getAllMasterItems())[0].variants;
+  assert.equal(variant.priceHistory.length, 3);
+  assert.equal(variant.priceUnit, 'carton');
+  assert.equal(variant.defaultPrice, 5);
+  assert.equal(variant.averagePrice, 5);
+  assert.equal(variant.priceHistory[2].lineTotal, 10);
+  assert.deepEqual(variant.priceHistory[2].purchased, measure(2, 'carton'));
+});
+
+test('sharing round-trips quantity only, defaults legacy files and rejects malformed measurements before writes', async () => {
+  const { store, ShareListService, files } = sandbox();
+  const source = { name: 'Market', items: [{ ...apples, requested: measure(1.25, 'kg') }] };
+  await ShareListService.exportList(source);
+  const content = [...files.values()][0];
+  assert.equal(JSON.parse(content).list.items[0].lastPrice, undefined);
+  const imported = await ShareListService.parseAndSave(content);
+  assert.deepEqual((await store.getList(imported.id)).items[0].requested, measure(1.25, 'kg'));
+  for (const version of [1, 2]) {
+    const old = JSON.stringify({ version, list: { name: 'Old', items: [{ name: 'Milk' }] } });
+    assert.deepEqual(format.parseShoplist(old).items[0].requested, qty.ONE);
+  }
+  const before = [...files.entries()];
+  for (const requested of [null, measure(0), measure('2'), measure(0.00001), measure(2, 'unknown')]) {
+    const bad = JSON.stringify({ version: 2, list: { name:'Bad', items: [{name:'X'}, {name:'Y', requested}] } });
+    await assert.rejects(ShareListService.parseAndSave(bad));
+  }
+  assert.deepEqual([...files.entries()], before);
+});
+
+test('editing a plan during a trip keeps the already checked quantity and the fixed total', () => {
+  const milk = { ...apples, priceUnit: 'pc', lastPrice: 2, requested: measure(3) };
+  const session = {
+    items: [milk], purchases: { apple: { total: 5 } },
+    checkedItems: { apple_0: { checked: true, checkedAt: 42 } },
+  };
+  const next = { ...milk, requested: measure(4) };
+  const resumed = reconcileTrip([next], session);
+  const saved = trip.tripLine(next, resumed);
+  assert.deepEqual(saved.requested, measure(4));
+  assert.deepEqual(saved.purchased, measure(3));
+  assert.equal(saved.price, 5);
+  assert.equal(tripTotals([next], resumed.checkedItems, {}).estimated, 8);
+});
+
+test('a missing compatible rate is different from a deliberate zero and never overwrites the kg price', () => {
+  const session = { checkedItems: { apple_0: { checked: true } }, purchases: {} };
+  assert.equal(trip.tripLine(apples, session).unpriced, true);
+  assert.equal(trip.checkoutRate(apples, session), undefined);
+  session.purchases.apple = { quantity: measure(3), total: 0 };
+  assert.equal(trip.tripLine(apples, session).unpriced, undefined);
+  assert.equal(trip.checkoutRate(apples, session), undefined);
+  const different = { ...apples, lastPrice: 2, priceUnit: 'pc' };
+  session.purchases.apple = { quantity: measure(650, 'g'), total: 2.47 };
+  const inferred = trip.checkoutRate(different, session);
+  assert.equal(inferred.priceUnit, 'kg');
+  assert.ok(Math.abs(inferred.price - 3.8) < 1e-8);
+});
+
+test('quantity editor supports steppers, measured purchases, clearing totals, invalid input and cancel', () => {
+  const react = require('react');
+  const state = [];
+  let cursor;
+  const { QuantityControl } = load('components/QuantityControl', {
+    react: { useState(initial) {
+      const index = cursor++;
+      if (!(index in state)) state[index] = initial;
+      return [state[index], next => { state[index] = next; }];
+    } },
+    'react/jsx-runtime': require('react/jsx-runtime'),
+    'react-native': {
+      View: 'view', TouchableOpacity: 'button', Text: 'text', TextInput: 'input', Modal: 'modal',
+      ScrollView: 'scroll', KeyboardAvoidingView: 'keyboard', Platform: { OS: 'android' },
+      Keyboard: { dismiss() {} }, StyleSheet: { create: styles => styles },
+    },
+    '../theme/ThemeContext': { useTheme: () => ({ theme: themes.THEMES[0] }) },
+    '../theme/theme': themes, '../utils/trip': trip, '../utils/quantity': qty,
+  }, '.tsx');
+  const calls = [];
+  function render() {
+    cursor = 0;
+    const controls = new Map();
+    function visit(element) {
+      if (!react.isValidElement(element)) return;
+      if (typeof element.type === 'function') return visit(element.type(element.props));
+      const props = element.props;
+      if (props.onPress || props.onChangeText) controls.set(props.accessibilityLabel ?? props.children.props.children, props);
+      react.Children.forEach(props.children, visit);
+    }
+    visit(QuantityControl({ item: apples, shopping: true, purchase: { total: 9 },
+      onChange: (...args) => calls.push(args) }));
+    return controls;
+  }
+  render().get('Increase purchased quantity for Apples').onPress();
+  render().get('Decrease purchased quantity for Apples').onPress();
+  assert.deepEqual(calls.splice(0), [[1], [-1]]);
+  const open = () => render().get('Edit purchased quantity for Apples, 3 pcs').onPress();
+  open();
+  render().get('Cancel').onPress();
+  assert.deepEqual(calls, []);
+  open();
+  render().get('Quantity').onChangeText('0');
+  assert.equal(render().get('Apply').disabled, true);
+  render().get('kg').onPress();
+  render().get('Quantity').onChangeText('0,65');
+  render().get('Clear fixed total').onPress();
+  assert.equal(render().get('Override item total').placeholder, '$2.47');
+  render().get('Apply').onPress();
+  assert.deepEqual(calls, [[measure(0.65, 'kg'), undefined]]);
 });

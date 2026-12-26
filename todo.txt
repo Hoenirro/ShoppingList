@@ -20,3 +20,5 @@ eas build -p android --profile preview
 # Launch from pc
 npx expo start
 npx expo start --clear
+#Launch a dev client
+npx expo start --dev-client

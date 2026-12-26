@@ -1,3 +1,4 @@
+import { ONE, validQuantity } from './quantity';
 export const SHOPLIST_FORMAT_VERSION = 2;
 export const MAX_BYTES = 1024 * 1024;
 
@@ -24,8 +25,10 @@ export function parseShoplist(content: string) {
     const key = name.toLowerCase();
     if (names.has(key)) throw new Error('This file contains duplicate products.');
     names.add(key);
+    const requested = item.requested === undefined ? ONE : item.requested;
+    if (!validQuantity(requested)) throw invalid;
     return {
-      name,
+      name, requested: { value: requested.value, unit: requested.unit },
       brand: item.brand == null || item.brand === '' ? 'no-brand' : field(item.brand),
       category: item.category == null || item.category === '' ? undefined : field(item.category),
     };
