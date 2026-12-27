@@ -63,6 +63,7 @@ export const useActiveListSession = (listId: string) => {
         id: activeSession?.id ?? String(now), listId, listName: freshList.name,
         startTime: activeSession?.startTime ?? now, items: [], checkedItems, itemPrices, purchases,
         receiptImageUri: activeSession?.receiptImageUri,
+        receiptPaid: activeSession?.receiptPaid,
       };
       await persist({}, freshList);
     } catch {

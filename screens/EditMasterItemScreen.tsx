@@ -1,9 +1,11 @@
+import { brandBook, brandKey, cleanName, productKey } from '../utils/dictionary';
+import { BrandCorrection } from '../components/BrandCorrection';
 import { UnitButton } from '../components/QuantityControl';
 import { averageRate, type Unit } from '../utils/quantity';
 import { brandLabel } from '../utils/brands';
 import { amount } from '../utils/trip';
 // screens/EditMasterItemScreen.tsx
-import React, { useState, useEffect } from 'react';
+import React, { useMemo, useState, useEffect } from 'react';
 import {
   View, Text, StyleSheet, TextInput, TouchableOpacity, Image,
   Alert, ScrollView, StatusBar, Modal,
@@ -39,6 +41,12 @@ export default function EditMasterItemScreen({ route, navigation }: any) {
   const [isSaving, setIsSaving] = useState(false);
   const [originalItem, setOriginalItem] = useState<MasterItem | null>(null);
   const [currentBrand, setCurrentBrand] = useState('');
+  const [catalogBrands, setCatalogBrands] = useState<string[]>([]);
+  const [keepSpelling, setKeepSpelling] = useState(false);
+  const knownBrands = useMemo(() => brandBook([
+    ...catalogBrands, ...variants.map(v => v.brand),
+  ]), [catalogBrands, variants]);
+  const suggested = knownBrands.resolve(currentBrand);
   const [currentPrice, setCurrentPrice] = useState('');
   const [currentImageUri, setCurrentImageUri] = useState('');
 
@@ -51,10 +59,11 @@ export default function EditMasterItemScreen({ route, navigation }: any) {
 
   useEffect(() => {
     navigation.setOptions({ title: isEditing ? 'Edit Product' : 'Create Product' });
-    if (isEditing) loadItem();
+    loadItem();
   }, [itemId]);
 
   useEffect(() => {
+    setKeepSpelling(false);
     if (variants.length > 0 && selectedVariantIndex < variants.length) {
       const v = variants[selectedVariantIndex];
       setCurrentBrand(v.brand === 'no-brand' ? '' : v.brand);
@@ -66,6 +75,8 @@ export default function EditMasterItemScreen({ route, navigation }: any) {
 
   const loadItem = async () => {
     const items = await ShoppingListStorage.getAllMasterItems();
+    setCatalogBrands(items.flatMap(p => p.variants.map(v => v.brand)));
+    if (!isEditing) return;
     const item = items.find(i => i.id === itemId);
     if (item) {
       setOriginalItem(item);
@@ -87,9 +98,8 @@ export default function EditMasterItemScreen({ route, navigation }: any) {
       Alert.alert('Invalid price', 'Enter zero or a positive price with up to two decimals.');
       return;
     }
-    const name = currentBrand.trim();
-    const brand = !name || name.toLowerCase() === 'generic' ? 'no-brand' : name;
-    if (variants.some((v, i) => i !== selectedVariantIndex && brandLabel(v.brand).toLowerCase() === brandLabel(brand).toLowerCase())) {
+    const brand = keepSpelling ? cleanName(currentBrand) : suggested;
+    if (variants.some((v, i) => i !== selectedVariantIndex && brandKey(v.brand) === brandKey(brand))) {
       Alert.alert('Brand already exists', 'Choose the existing brand or enter another name.');
       return;
     }
@@ -151,10 +161,16 @@ export default function EditMasterItemScreen({ route, navigation }: any) {
       const now = Date.now();
       const genericOnly = finalVariants.length === 1 && finalVariants[0].brand === 'no-brand' &&
         !finalVariants[0].imageUri && finalVariants[0].defaultPrice === 0;
+      const allItems = await ShoppingListStorage.getAllMasterItems();
+      const existing = allItems.find(i => i.id !== itemId && productKey(i.name) === productKey(productName));
       if (isEditing && originalItem) {
+        if (existing) {
+          Alert.alert('Product already exists', 'Open ' + existing.name + ' to add a brand, or choose a different name.');
+          return;
+        }
         // ── Editing existing item ──────────────────────────────────────────
         await ShoppingListStorage.saveMasterItem({
-          ...originalItem, name: productName.trim(), category, preferredUnit,
+          ...originalItem, name: cleanName(productName), category, preferredUnit,
           variants: finalVariants, defaultVariantIndex: Math.min(selectedVariantIndex, finalVariants.length - 1), updatedAt: now,
         });
         if (listId && mode === 'addToList') {
@@ -162,27 +178,22 @@ export default function EditMasterItemScreen({ route, navigation }: any) {
             Math.min(selectedVariantIndex, finalVariants.length - 1));
         }
       } else {
-        // ── Creating new item: check for existing same name (case-insensitive) ──
-        const allItems = await ShoppingListStorage.getAllMasterItems();
-        const nameLower = productName.trim().toLowerCase();
-        const existing = allItems.find(i => i.name.trim().toLowerCase() === nameLower);
-
         const selected = finalVariants[Math.min(selectedVariantIndex, finalVariants.length - 1)];
         const product = existing ?? {
-          id: String(now), name: productName.trim(), category, preferredUnit, variants: finalVariants,
+          id: String(now), name: cleanName(productName), category, preferredUnit, variants: finalVariants,
           defaultVariantIndex: Math.min(selectedVariantIndex, finalVariants.length - 1),
           createdAt: now, updatedAt: now,
         };
         if (existing && !genericOnly) {
           const additions = finalVariants.filter(v =>
-            !existing.variants.some(ev => ev.brand.toLowerCase() === v.brand.toLowerCase()));
+            !existing.variants.some(ev => brandKey(ev.brand) === brandKey(v.brand)));
           product.variants = [...existing.variants, ...additions];
           product.category = category ?? existing.category;
           product.updatedAt = now;
         }
         if (!existing || !genericOnly) await ShoppingListStorage.saveMasterItem(product);
         if (listId) {
-          const index = !genericOnly ? product.variants.findIndex(v => v.brand === selected.brand) : -1;
+          const index = !genericOnly ? product.variants.findIndex(v => brandKey(v.brand) === brandKey(selected.brand)) : -1;
           await ShoppingListStorage.addMasterItemToList(listId, product.id,
             index < 0 ? product.defaultVariantIndex : index);
         } else if (existing) {
@@ -323,8 +334,11 @@ export default function EditMasterItemScreen({ route, navigation }: any) {
 
         <View style={styles.section}>
           <Text style={c.label}>Brand name</Text>
-          <TextInput maxLength={256} style={c.input} value={currentBrand} onChangeText={setCurrentBrand}
+          <TextInput maxLength={256} style={c.input} value={currentBrand} autoCorrect={false}
+            onChangeText={text => { setKeepSpelling(false); setCurrentBrand(text); }}
             placeholder={isNewBrand ? "Brand name" : "Generic"} placeholderTextColor={theme.placeholder} />
+          <BrandCorrection typed={currentBrand} suggested={suggested} keep={keepSpelling}
+            toggle={() => setKeepSpelling(!keepSpelling)} />
         </View>
         <View style={styles.section}>
           <UnitButton label="Price per" unit={priceUnit} choose={setPriceUnit} />

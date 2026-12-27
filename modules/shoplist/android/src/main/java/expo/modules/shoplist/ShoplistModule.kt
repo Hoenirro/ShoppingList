@@ -3,6 +3,10 @@ package expo.modules.shoplist
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.ByteArrayOutputStream
@@ -14,6 +18,39 @@ class ShoplistModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("ShoplistInbox")
     Events("incoming")
+
+    AsyncFunction("scanReceipt") { path: String, promise: Promise ->
+      val uri = Uri.parse(path)
+      require(uri.scheme == "file" || uri.scheme == "content")
+      val image = InputImage.fromFilePath(requireNotNull(appContext.reactContext), uri)
+      val reader = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+      try {
+        reader.process(image).addOnCompleteListener { task ->
+          reader.close()
+          if (task.isSuccessful) {
+            // Prices and names often arrive in separate, column-ordered blocks.
+            val lines = task.result.textBlocks.flatMap { block ->
+              block.lines.mapNotNull { line ->
+                val box = line.boundingBox ?: return@mapNotNull null
+                val points = line.cornerPoints
+                val slope = if (points != null && points.size >= 2 && points[1].x > points[0].x) {
+                  (points[1].y - points[0].y).toDouble() / (points[1].x - points[0].x)
+                } else 0.0
+                mapOf("text" to line.text, "x" to box.centerX(), "y" to box.centerY(),
+                  "height" to box.height(), "slope" to slope)
+              }
+            }
+            promise.resolve(lines)
+          } else {
+            promise.reject("ERR_RECEIPT_SCAN", "Could not read this receipt.", task.exception)
+          }
+        }
+      } catch (error: Exception) {
+        reader.close()
+        throw error
+      }
+      Unit
+    }
 
     OnNewIntent { intent ->
       capture(intent)

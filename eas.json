@@ -13,10 +13,13 @@
     },
     "preview": {
       "distribution": "internal",
+      "env": {
+        "EXPO_PUBLIC_USE_TEST_ADS": "true"
+      },
       "android": {
-      "buildType": "apk",
-      "gradleCommand": ":app:assembleRelease"
-  }
+        "buildType": "apk",
+        "gradleCommand": ":app:assembleRelease"
+      }
     },
     "production": {
       "autoIncrement": true

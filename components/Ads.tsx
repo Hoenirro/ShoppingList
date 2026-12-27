@@ -31,7 +31,9 @@ export function AdsProvider({ children }: React.PropsWithChildren) {
   );
 }
 
-const unitId = __DEV__ ? TestIds.BANNER : process.env.EXPO_PUBLIC_ADMOB_BANNER_ID;
+// Standalone previews run a release bundle with __DEV__ disabled.
+export const USE_TEST_ADS = __DEV__ || process.env.EXPO_PUBLIC_USE_TEST_ADS === 'true';
+const unitId = USE_TEST_ADS ? TestIds.BANNER : process.env.EXPO_PUBLIC_ADMOB_BANNER_ID;
 
 export function ShoppingBanner() {
   const { enabled } = useAds();

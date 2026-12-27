@@ -1,7 +1,7 @@
 import { linePrice, ONE, stepQuantity, type Quantity } from '../utils/quantity';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { amount, tripTotals, reconcileTrip, tripLine, checkoutRate } from '../utils/trip';
-import { ShoppingBanner, useAds } from '../components/Ads';
+import { ShoppingBanner, USE_TEST_ADS, useAds } from '../components/Ads';
 // screens/ActiveListScreen.tsx (refactored)
 import React, { useEffect, useCallback, useMemo, useState, useRef } from 'react';
 import {
@@ -30,10 +30,10 @@ import { BrandPicker } from '../components/BrandPicker';
 import { ShoppingListRow } from '../components/ShoppingListRow';
 import { ProgressHeader } from '../components/ProgressHeader';
 import { CompletionModal } from '../components/CompletionModal';
+import { ReceiptScanner } from '../components/ReceiptScanner';
+import { receiptPurchases, type ReviewLine } from '../utils/receiptMatching';
 
-// Ad unit IDs — set EXPO_PUBLIC_ vars in your .env file.
-// Use test IDs in dev, real IDs in production.
-const INTERSTITIAL_ID = __DEV__
+const INTERSTITIAL_ID = USE_TEST_ADS
   ? TestIds.INTERSTITIAL
   : (process.env.EXPO_PUBLIC_ADMOB_INTERSTITIAL_ID as string);
 
@@ -63,6 +63,7 @@ export default function ActiveListScreen({ route, navigation }: any) {
   const brandProduct = masterItems.find(product => product.id === brandItemId);
 
   const [grid, setGrid] = useState(true);
+  const [scanning, setScanning] = useState(false);
   const layoutChosen = useRef(false);
   useEffect(() => {
     AsyncStorage.getItem(LAYOUT_KEY).then(value => {
@@ -98,7 +99,7 @@ export default function ActiveListScreen({ route, navigation }: any) {
     startEditingActual,
     stopEditingActual,
     updateActualPaid,
-  } = useCompletionModal(list, checkedItems, itemPrices, getItemKey);
+  } = useCompletionModal(list, checkedItems, itemPrices, getItemKey, current.current?.receiptPaid);
 
   // Derived data
   const unchecked = useMemo(() => 
@@ -285,11 +286,26 @@ export default function ActiveListScreen({ route, navigation }: any) {
   const handleTakeReceiptPhoto = useCallback(async () => {
     try {
       const uri = await ShoppingListStorage.pickImage();
-      if (uri) await persist({ receiptImageUri: await ShoppingListStorage.saveImage(uri, 'receipt') });
+      if (uri) await persist({ receiptImageUri: await ShoppingListStorage.saveImage(uri, 'receipt'), receiptPaid: undefined });
     } catch {
       Alert.alert('Could not save receipt', 'Please try again.');
     }
   }, [persist]);
+
+  const applyReceipt = async (rows: ReviewLine[], paid?: number, uri?: string) => {
+    const active = current.current;
+    if (!active || !list) return false;
+    const changes = receiptPurchases(list.items, active, rows);
+    const receiptImageUri = uri && uri !== receiptImage
+      ? await ShoppingListStorage.saveImage(uri, 'receipt') : active.receiptImageUri;
+    const total = tripTotals(list.items, changes.checkedItems, changes.itemPrices).actual;
+    const receiptPaid = paid != null ? { amount: paid, cartTotal: total } : undefined;
+    if (!await persist({ ...changes, receiptImageUri, receiptPaid })) return false;
+    if (paid != null || (rows.length && (amount(actualPaid) === totalSoFar || amount(actualPaid) === active.receiptPaid?.amount))) {
+      updateActualPaid((paid ?? total).toFixed(2));
+    }
+    return true;
+  };
 
   const handleSaveSession = useCallback(async () => {
     if (!list || saving.current || !current.current) return;
@@ -452,8 +468,12 @@ export default function ActiveListScreen({ route, navigation }: any) {
         />
       )}
 
+      {scanning && (
+        <ReceiptScanner mode="trip" checked={checked} purchases={current.current?.purchases}
+          previousPhoto={receiptImage} apply={applyReceipt} close={() => setScanning(false)} />
+      )}
       <CompletionModal
-        visible={completionModalVisible}
+        visible={completionModalVisible && !scanning}
         onClose={closeModal}
         estimatedTotal={estimatedTotal}
         actualTotal={totalSoFar}
@@ -469,6 +489,7 @@ export default function ActiveListScreen({ route, navigation }: any) {
         onStopEditingActual={stopEditingActual}
         onUpdateActualPaid={updateActualPaid}
         onTakeReceiptPhoto={handleTakeReceiptPhoto}
+        onScan={() => { stopEditingActual(); setScanning(true); }}
         onSaveSession={handleSaveSession}
       />
     </View>

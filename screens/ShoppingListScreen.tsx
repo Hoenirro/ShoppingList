@@ -1,3 +1,4 @@
+import { productKey } from '../utils/dictionary';
 import { QuantityControl } from '../components/QuantityControl';
 import { linePrice, rateLabel, type Quantity } from '../utils/quantity';
 import { refreshProduct } from '../utils/trip';
@@ -193,7 +194,7 @@ export default function ShoppingListScreen({ route, navigation }: any) {
 
   const query = searchQuery.trim();
   const key = query.toLowerCase();
-  const exact = masterItems.find(item => item.name.trim().toLowerCase() === key);
+  const exact = masterItems.find(item => productKey(item.name) === productKey(query));
   const filteredMasterItems = masterItems.filter(item =>
     item.name.toLowerCase().includes(key) ||
     item.variants.some(v => brandLabel(v.brand).toLowerCase().includes(key))

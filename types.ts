@@ -84,6 +84,7 @@ export interface ShoppingSession {
 }
 
 export interface ActiveSession {
+  receiptPaid?: { amount: number; cartTotal: number };
   id: string;
   listId: string;
   listName: string;
