@@ -108,7 +108,6 @@ export class ShareListService {
           ...resolved,
           requested: item.requested,
           name: item.name,
-          brand: item.brand,
           category: item.category,
           lastPrice: 0,
           priceAtAdd: 0,

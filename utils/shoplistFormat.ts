@@ -1,3 +1,4 @@
+import { productKey } from './dictionary';
 import { ONE, validQuantity } from './quantity';
 export const SHOPLIST_FORMAT_VERSION = 2;
 export const MAX_BYTES = 1024 * 1024;
@@ -22,7 +23,7 @@ export function parseShoplist(content: string) {
     if (!value || typeof value !== 'object') throw invalid;
     const item = value as Record<string, unknown>;
     const name = field(item.name);
-    const key = name.toLowerCase();
+    const key = productKey(name);
     if (names.has(key)) throw new Error('This file contains duplicate products.');
     names.add(key);
     const requested = item.requested === undefined ? ONE : item.requested;

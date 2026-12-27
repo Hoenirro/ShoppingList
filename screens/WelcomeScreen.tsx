@@ -1,4 +1,5 @@
 import { countTrips } from '../utils/history';
+import { ReceiptScanner } from '../components/ReceiptScanner';
 import { useAds } from '../components/Ads';
 import React, { useState, useCallback, useRef } from 'react';
 import {
@@ -21,6 +22,7 @@ export default function WelcomeScreen({ navigation }: any) {
   const [tripCounts, setTripCounts] = useState(new Map<string, number>());
   const [lists, setLists] = useState<ShoppingList[]>([]);
   const [modalVisible, setModalVisible] = useState(false);
+  const [scanning, setScanning] = useState(false);
   const creating = useRef(false);
   const [newListName, setNewListName] = useState('');
   const [activeSessions, setActiveSessions] = useState<ActiveSession[]>([]);
@@ -339,6 +341,16 @@ export default function WelcomeScreen({ navigation }: any) {
         <Text style={[styles.fabText, { color: theme.accentText }]}>+</Text>
       </TouchableOpacity>
 
+      {scanning && (
+        <ReceiptScanner mode="list" initialName={newListName}
+          close={() => { setScanning(false); setModalVisible(true); }}
+          created={listId => {
+            setScanning(false);
+            setNewListName('');
+            navigation.navigate('ShoppingList', { listId });
+          }} />
+      )}
+
       {/* Create List Modal */}
       <Modal animationType="fade" transparent visible={modalVisible} onRequestClose={() => setModalVisible(false)}>
         <KeyboardAvoidingView behavior="padding" style={c.modalOverlay}>
@@ -369,6 +381,10 @@ export default function WelcomeScreen({ navigation }: any) {
                   <Text style={c.primaryButtonText}>Create</Text>
                 </TouchableOpacity>
               </View>
+              <TouchableOpacity accessibilityRole="button" style={{ paddingTop: 16, paddingBottom: 6, alignItems: 'center' }}
+                onPress={() => { setModalVisible(false); setScanning(true); }}>
+                <Text style={[c.ghostButtonText, { color: theme.accent }]}>Create from receipt</Text>
+              </TouchableOpacity>
             </View>
           </ScrollView>
         </KeyboardAvoidingView>

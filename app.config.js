@@ -1,5 +1,15 @@
 import 'dotenv/config';
 
+// Mobile Ads initializes before the Expo launcher, even when JS uses test banners.
+// Both the dev client and the standalone preview use Google's sample app ID.
+const androidAdsAppId = ['development', 'preview'].includes(process.env.EAS_BUILD_PROFILE)
+  ? 'ca-app-pub-3940256099942544~3347511713'
+  : process.env.ADMOB_APP_ID?.trim();
+
+if (process.env.EAS_BUILD_PLATFORM === 'android' && !/^ca-app-pub-\d{16}~\d{10}$/.test(androidAdsAppId ?? '')) {
+  throw new Error('Set ADMOB_APP_ID in the EAS build environment to the Android AdMob app ID (with ~). An ad unit ID (with /) cannot initialize the SDK.');
+}
+
 export default {
   expo: {
     name: "ShoppingList",
@@ -96,7 +106,7 @@ export default {
       [
         "react-native-google-mobile-ads",
         {
-          androidAppId: process.env.ADMOB_APP_ID,
+          androidAppId: androidAdsAppId,
           iosAppId: process.env.ADMOB_IOS_APP_ID,
         },
       ],

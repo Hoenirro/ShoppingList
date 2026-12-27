@@ -23,6 +23,7 @@ interface CompletionModalProps {
   onStopEditingActual: () => void;
   onUpdateActualPaid: (value: string) => void;
   onTakeReceiptPhoto: () => void;
+  onScan: () => void;
   onSaveSession: () => void;
 }
 
@@ -43,6 +44,7 @@ export const CompletionModal = ({
   onStopEditingActual,
   onUpdateActualPaid,
   onTakeReceiptPhoto,
+  onScan,
   onSaveSession,
 }: CompletionModalProps) => {
   const paid = amount(actualPaid) ?? actualTotal;
@@ -108,12 +110,15 @@ export const CompletionModal = ({
               </Text>
             </View>
 
+            <TouchableOpacity accessibilityRole="button" style={[c.ghostButton, { marginBottom: 8 }]} onPress={onScan}>
+              <Text style={[c.ghostButtonText, { color: theme.accent }]}>Scan receipt</Text>
+            </TouchableOpacity>
             <TouchableOpacity
               style={[c.ghostButton, { marginBottom: 10 }]}
               onPress={onTakeReceiptPhoto}
             >
               <Text style={[c.ghostButtonText, { color: theme.accent }]}>
-                {receiptImage ? '📸 Retake Receipt' : '📷 Add Receipt Photo'}
+                {receiptImage ? 'Replace photo only' : 'Attach photo only'}
               </Text>
             </TouchableOpacity>
 

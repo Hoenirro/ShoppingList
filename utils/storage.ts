@@ -1,3 +1,4 @@
+import { brandBook, brandKey, cleanName, productKey } from './dictionary';
 import { averageRate, ONE, stepQuantity, validQuantity, type Quantity } from './quantity';
 // utils/storage.ts
 import * as FileSystem from 'expo-file-system';
@@ -148,9 +149,11 @@ export class ShoppingListStorage {
       const itemIndex = items.findIndex(i => i.id === masterItemId);
       if (itemIndex === -1) return;
       const item = items[itemIndex];
+      const brand = brandBook(items.flatMap(p => p.variants.map(v => v.brand))).resolve(variant.brand);
+      if (item.variants.some(v => brandKey(v.brand) === brandKey(brand))) return;
       const now = Date.now();
       const newVariant: BrandVariant = {
-        ...variant,
+        ...variant, brand,
         priceHistory: [{ price: variant.defaultPrice, priceUnit: variant.priceUnit, date: now }],
         createdAt: now,
         updatedAt: now,
@@ -175,7 +178,13 @@ export class ShoppingListStorage {
         variant.priceHistory.push({ price: updates.defaultPrice, priceUnit: variant.priceUnit, date: now });
         variant.averagePrice = averageRate(variant.priceHistory, variant.priceUnit);
       }
-      if (updates.brand) variant.brand = updates.brand;
+      if (updates.brand != null) {
+        const brand = brandBook(items.flatMap(p => p.variants.map(v => v.brand))).resolve(updates.brand);
+        if (item.variants.some((v, i) => i !== variantIndex && brandKey(v.brand) === brandKey(brand))) {
+          throw Error('Brand already exists');
+        }
+        variant.brand = brand;
+      }
       if (updates.imageUri !== undefined) variant.imageUri = updates.imageUri;
       if (updates.defaultPrice != null) variant.defaultPrice = updates.defaultPrice;
       variant.updatedAt = now;
@@ -220,28 +229,31 @@ export class ShoppingListStorage {
 
   static async findOrCreateMasterItemsFromImport(
     importedItems: { name: string; brand: string; category?: string; requested?: Quantity }[]
-  ): Promise<Map<string, { masterItemId: string; variantIndex: number }>> {
+  ): Promise<Map<string, { masterItemId: string; variantIndex: number; brand: string }>> {
     const existingItems = await this.getAllMasterItems();
-    const result = new Map<string, { masterItemId: string; variantIndex: number }>();
+    const result = new Map<string, { masterItemId: string; variantIndex: number; brand: string }>();
     const updatedItems = [...existingItems];
+    const brandIndex = brandBook(existingItems.flatMap(p => p.variants.map(v => v.brand)));
 
     for (const imported of importedItems) {
-      const nameKey = imported.name.trim().toLowerCase();
-      const brandKey = imported.brand.trim().toLowerCase();
+      const nameKey = productKey(imported.name);
+      // Shared lists may contain intentional spellings. Reuse exact local names only.
+      const brand = brandIndex.resolve(imported.brand, false);
+      brandIndex.names.set(brandKey(brand), brand);
       const mapKey = JSON.stringify([imported.name.trim(), imported.brand.trim()]);
 
-      const existingItem = updatedItems.find(i => i.name.trim().toLowerCase() === nameKey);
+      const existingItem = updatedItems.find(i => productKey(i.name) === nameKey);
 
       if (!existingItem) {
         // Create new master item
         const now = Date.now();
         const newItem: MasterItem = {
           id: `${now}_${Math.random().toString(36).slice(2, 8)}`,
-          name: imported.name.trim(),
+          name: cleanName(imported.name),
           preferredUnit: imported.requested?.unit,
           category: imported.category,
           variants: [{
-            brand: imported.brand.trim(),
+            brand,
             priceUnit: imported.requested?.unit,
             defaultPrice: 0,
             averagePrice: 0,
@@ -255,18 +267,18 @@ export class ShoppingListStorage {
         };
         await this.saveMasterItem(newItem);
         updatedItems.push(newItem);
-        result.set(mapKey, { masterItemId: newItem.id, variantIndex: 0 });
+        result.set(mapKey, { masterItemId: newItem.id, variantIndex: 0, brand });
       } else {
         const variantIdx = existingItem.variants.findIndex(
-          v => v.brand.trim().toLowerCase() === brandKey
+          v => brandKey(v.brand) === brandKey(brand)
         );
         if (variantIdx !== -1) {
-          result.set(mapKey, { masterItemId: existingItem.id, variantIndex: variantIdx });
+          result.set(mapKey, { masterItemId: existingItem.id, variantIndex: variantIdx, brand: existingItem.variants[variantIdx].brand });
         } else {
           // Add new brand variant
           const now = Date.now();
           existingItem.variants.push({
-            brand: imported.brand.trim(),
+            brand,
             priceUnit: imported.requested?.unit,
             defaultPrice: 0,
             averagePrice: 0,
@@ -276,7 +288,7 @@ export class ShoppingListStorage {
           });
           existingItem.updatedAt = now;
           await this.saveMasterItem(existingItem);
-          result.set(mapKey, { masterItemId: existingItem.id, variantIndex: existingItem.variants.length - 1 });
+          result.set(mapKey, { masterItemId: existingItem.id, variantIndex: existingItem.variants.length - 1, brand });
         }
       }
     }
@@ -347,10 +359,10 @@ export class ShoppingListStorage {
 
   static quickAdd(listId: string, query: string) {
     return this.editList(async () => {
-      const name = query.trim();
+      const name = cleanName(query);
       if (!name) throw new Error('Missing product name');
       const catalog = await this.getAllMasterItems();
-      let product = catalog.find(m => m.name.trim().toLowerCase() === name.toLowerCase());
+      let product = catalog.find(m => productKey(m.name) === productKey(name));
       if (!product) {
         const now = Date.now();
         product = {
@@ -402,6 +414,29 @@ export class ShoppingListStorage {
       if (!LISTS_DIR.exists) LISTS_DIR.create({ intermediates: true });
       await file.write(JSON.stringify(list, null, 2));
     } catch (error) { console.error('Error saving list:', error); throw error; }
+  }
+
+  static saveReceiptList(list: ShoppingList, products: MasterItem[]) {
+    return this.editList(async () => {
+      const target = new FileSystem.File(LISTS_DIR, list.id + '.json');
+      if (target.exists) throw Error('List already exists');
+      const backups = new Map<FileSystem.File, string | undefined>();
+      try {
+        for (const product of products) {
+          const file = new FileSystem.File(MASTER_ITEMS_DIR, product.id + '.json');
+          backups.set(file, file.exists ? await file.text() : undefined);
+          await this.saveMasterItem(product);
+        }
+        backups.set(target, undefined);
+        await this.saveList(list);
+      } catch (error) {
+        for (const [file, original] of backups) {
+          if (original != null) await file.write(original);
+          else if (file.exists) file.delete();
+        }
+        throw error;
+      }
+    });
   }
 
   static async renameList(listId: string, newName: string): Promise<void> {

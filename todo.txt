@@ -22,3 +22,5 @@ npx expo start
 npx expo start --clear
 #Launch a dev client
 npx expo start --dev-client
+#create development client apk
+npx eas-cli build --platform android --profile development
