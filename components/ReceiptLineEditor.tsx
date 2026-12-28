@@ -15,10 +15,11 @@ type Props = {
   choices: Choice[];
   trip: boolean;
   currentQuantity: (id?: string) => Quantity | undefined;
+  onNotProduct?: () => void;
   onSave: (line: ReviewLine) => void;
 };
 
-export function ReceiptLineEditor({ line, choices, trip, currentQuantity, onSave }: Props) {
+export function ReceiptLineEditor({ line, choices, trip, currentQuantity, onSave, onNotProduct }: Props) {
   const { theme } = useTheme();
   const c = makeCommonStyles(theme);
   const scroll = useRef<ScrollView>(null);
@@ -86,6 +87,11 @@ export function ReceiptLineEditor({ line, choices, trip, currentQuantity, onSave
         }}>
         <Text style={c.primaryButtonText}>Use item</Text>
       </TouchableOpacity>
+      {onNotProduct && line.status !== 'Not a product' && (
+        <TouchableOpacity accessibilityRole="button" onPress={onNotProduct} style={c.ghostButton}>
+          <Text style={c.ghostButtonText}>Not a product</Text>
+        </TouchableOpacity>
+      )}
       <Text style={c.label}>{trip ? 'Match to a checked item' : 'Choose an existing product'}</Text>
       <TextInput style={c.input} placeholder="Search items or brands" accessibilityLabel="Search items or brands"
         value={query} onChangeText={setQuery} placeholderTextColor={theme.placeholder} />

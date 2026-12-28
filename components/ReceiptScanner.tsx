@@ -17,6 +17,9 @@ import { canScan, loadMatches, pickReceipt, readPhoto, saveMatches } from '../ut
 import { ShoppingListStorage } from '../utils/storage';
 import { ReceiptLineEditor } from './ReceiptLineEditor';
 
+// Keep the collector and export tools out of standalone release bundles.
+const training: typeof import('./ReceiptTrainingPanel') | null = __DEV__ ? require('./ReceiptTrainingPanel') : null;
+
 type Props = { close: () => void } & ({
   mode: 'list';
   initialName: string;
@@ -39,6 +42,8 @@ export function ReceiptScanner(props: Props) {
   const [text, setText] = useState('');
   const [reviewing, setReviewing] = useState(false);
   const [lines, setLines] = useState<ReviewLine[]>([]);
+  const [originals, setOriginals] = useState<ReviewLine[]>([]);
+  const [showTraining, setShowTraining] = useState(false);
   const [choices, setChoices] = useState<Choice[]>([]);
   const [paid, setPaid] = useState('');
   const [store, setStore] = useState('');
@@ -60,7 +65,8 @@ export function ReceiptScanner(props: Props) {
 
   function back() {
     if (lock.current) return;
-    if (editing != null) setEditing(undefined);
+    if (showTraining) setShowTraining(false);
+    else if (editing != null) setEditing(undefined);
     else if (reviewing) { setReviewing(false); setLines([]); setShowSkipped(false); }
     else if (paste) setPaste(false);
     else props.close();
@@ -95,6 +101,7 @@ export function ReceiptScanner(props: Props) {
       setSubtotalMismatch(!!receipt.subtotalMismatch);
       setStore(retailer);
       const matches = matchReceipt(receipt.lines, catalog, aliases, checked, retailer);
+      if (training) setOriginals(matches);
       setLines(matches);
       setShowSkipped(!matches.some(row => row.selected));
       setReviewing(true);
@@ -107,6 +114,17 @@ export function ReceiptScanner(props: Props) {
     }
   }
 
+  async function remember(items: ShoppingListItem[]) {
+    await saveMatches(selected, items, store);
+    if (training) {
+      try {
+        await training.recordCorrections(store, originals, lines);
+      } catch {
+        Alert.alert('Receipt applied', 'The training examples could not be saved. Your shopping changes are safe.');
+      }
+    }
+  }
+
   async function save(attachOnly = false) {
     if (lock.current || (!attachOnly && invalid)) return;
     lock.current = true;
@@ -114,13 +132,13 @@ export function ReceiptScanner(props: Props) {
     try {
       if (trip) {
         if (!await props.apply(attachOnly ? [] : selected, attachOnly ? undefined : amount(paid), photo)) return;
-        if (!attachOnly) await saveMatches(selected, props.checked, store);
+        if (!attachOnly) await remember(props.checked);
         props.close();
       } else {
         const catalog = await ShoppingListStorage.getAllMasterItems();
         const { list, products } = receiptList(name, selected, catalog);
         await ShoppingListStorage.saveReceiptList(list, products);
-        await saveMatches(selected, list.items, store);
+        await remember(list.items);
         props.created(list.id);
       }
     } catch (error) {
@@ -151,7 +169,7 @@ export function ReceiptScanner(props: Props) {
     </TouchableOpacity>
   );
   const note = [styles.note, { color: theme.textMuted }];
-  const title = editing != null ? 'Review item' : reviewing ? 'Review receipt' : 'Scan receipt';
+  const title = showTraining ? 'Training data' : editing != null ? 'Review item' : reviewing ? 'Review receipt' : 'Scan receipt';
   const summary = (
     <View style={[c.card, styles.summary]}>
       {!!store && <Text style={[styles.item, { color: theme.text }]}>{store}</Text>}
@@ -206,7 +224,8 @@ export function ReceiptScanner(props: Props) {
         <TouchableOpacity accessibilityRole="button" style={{ flex: 1, gap: 4 }} onPress={() => setEditing(index)}>
           <Text style={note}>{line.label}</Text>
           <Text style={[styles.item, { color: theme.text }]}>
-            {line.name ? line.name + ' · ' + brandLabel(line.brand) : trip ? 'Choose a checked item' : 'Choose a product'} ✎
+            {line.name ? line.name + ' · ' + brandLabel(line.brand) :
+              line.status === 'Not a product' ? 'Tap to identify instead' : trip ? 'Choose a checked item' : 'Choose a product'} ✎
           </Text>
           <View style={styles.row}>
             <Text style={{ color: line.selected ? theme.success : theme.textMuted }}>
@@ -230,13 +249,19 @@ export function ReceiptScanner(props: Props) {
           <View style={styles.row}>
             <Text style={[styles.title, { color: theme.headerText }]}>{title}</Text>
             <TouchableOpacity accessibilityRole="button" onPress={back} style={styles.back}>
-              <Text style={{ color: theme.headerTint, fontWeight: '700' }}>{reviewing || paste ? 'Back' : 'Cancel'}</Text>
+              <Text style={{ color: theme.headerTint, fontWeight: '700' }}>{showTraining || reviewing || paste ? 'Back' : 'Cancel'}</Text>
             </TouchableOpacity>
           </View>
           {busy ? (
             <View style={c.emptyContainer}><ActivityIndicator color={theme.accent} /><Text style={note}>{busy}</Text></View>
+          ) : training && showTraining ? (
+            <training.ReceiptTrainingPanel />
           ) : editing != null ? (
             <ReceiptLineEditor line={lines[editing]} choices={choices} trip={trip}
+              onNotProduct={training ? () => update(editing, {
+                ...lines[editing], name: '', brand: '', id: undefined, category: undefined,
+                selected: false, conflict: false, status: 'Not a product',
+              }) : undefined}
               currentQuantity={currentQuantity} onSave={line => update(editing, line)} />
           ) : reviewing ? (
             <>
@@ -274,6 +299,7 @@ export function ReceiptScanner(props: Props) {
                   ) : <Text style={note}>Photo scanning needs an Android build with the receipt reader. You can still paste text.</Text>}
                   {button(text ? 'Edit receipt text' : 'Paste receipt text', () => setPaste(true), !canScan)}
                   {trip && photo && button('Attach photo only', () => save(true))}
+                  {training && button('Training data', () => setShowTraining(true))}
                 </>
               )}
             </ScrollView>

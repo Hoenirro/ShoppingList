@@ -5,6 +5,31 @@ const { receiptWords, wordGrams, phraseGrams } = require('../utils/receiptClassi
 const products = require('../data/products.json');
 const output = path.resolve(__dirname, '../data/receiptModel.json');
 
+// Only reviewed, transferable product fragments. Keep ambiguous brands,
+// retailer flags, full receipts and private exports out of the training set.
+const reviewed = [
+  ['Pork tenderloin', 'pork tilnderl'],
+  ['Seedless red grapes', 'sdless reo grape'],
+  ['White potatoes', 'vhite poato'],
+  ['Sweet onions', 'oni sut colossal'],
+  ['Sunflower oil', 'surel ol'],
+  ['Shampoo', 'shanp00'],
+  ['Dish brush', 'dish brush bl'],
+  ['Mango nectar', 'mng nctr'],
+  ['Original potato chips', 'chips origl'],
+  ['Sweet peppers', 'pepper swt'],
+  ['Disinfecting cleaner', 'disinfectant apc'],
+  ['Wet cloths', 'wet cloth ori'],
+  ['Sunflower oil', 'sunfl 0il'],
+  ['Lean ground beef', 'lean gr0und beef'],
+  ['Frozen maple Belgian waffles', 'maple belg waffles'],
+  ['Cosmic Crisp apples', 'cosmic crisp app'],
+  ['Granny Smith apples', 'granny smith app'],
+  ['Spring mix', 'spring lett mix'],
+  ['Lightly salted potato chips', 'ligh salt chips'],
+];
+const publicLabels = require('./public-receipt-labels.json');
+
 // Reproducible OCR substitutions, deletions, transpositions, abbreviations
 // and missing spaces. Generate in memory so only the learned weights ship.
 let seed = 20261227;
@@ -38,6 +63,24 @@ function examples(words) {
   return [...variants].filter(v => v.length >= 3);
 }
 
+// Additional thermal-printer errors from corrected labels, including
+// a broken word, doubled stroke, dropped inner letter and confused glyph.
+const glyphs = { o: '0', d: 'o', w: 'v', e: 'l', m: 'n', n: 'm', l: 'i', r: 'p', s: '5', g: '6' };
+function scanVariants(label) {
+  const result = new Set();
+  for (let i = 1; i < label.length - 1; i++) {
+    if (!/[a-z]/.test(label[i])) continue;
+    const before = label.slice(0, i), after = label.slice(i + 1);
+    if (glyphs[label[i]]) result.add(before + glyphs[label[i]] + after);
+    if (/[a-z]$/.test(before) && /^[a-z]/.test(after)) {
+      result.add(before + after);
+      if (i % 3 === 0) result.add(before + ' ' + label.slice(i));
+      if (i % 4 === 0) result.add(before + label[i] + label.slice(i));
+    }
+  }
+  return [...result];
+}
+
 const descriptions = new Map();
 for (const { name, fr, aliases = [] } of products) {
   for (const term of [name, fr, ...aliases]) {
@@ -48,15 +91,35 @@ for (const { name, fr, aliases = [] } of products) {
   }
 }
 
+// Train additional spelling prototypes without turning generated
+// abbreviations into trusted auto-select rules.
+const targets = new Set(products.map(p => p.name));
+const extra = new Map();
+for (const [name, ...labels] of [...publicLabels, ...reviewed]) {
+  if (!targets.has(name)) throw Error('Unknown product ' + name);
+  for (const value of labels) {
+    const label = receiptWords(value).join(' ');
+    if (descriptions.has(label)) continue;
+    if (extra.has(label) && extra.get(label) !== name) throw Error('Ambiguous label ' + label);
+    extra.set(label, name);
+  }
+}
+for (const [key, value] of extra) descriptions.set(key, value);
+
+// The benchmark imports this module to exclude even generated spellings.
+const trainingTerms = require.main === module ? null : new Set();
 const model = { names: [], features: Object.create(null), ambiguous: [] };
 let samples = 0;
 for (const [label, name] of descriptions) {
   if (!name) { model.ambiguous.push(label); continue; }
-  const variants = examples(label.split(' '));
+  const base = extra.has(label) ? [label] : examples(label.split(' '));
+  const variants = [...new Set([...base, ...scanVariants(label)])]
+    .filter(v => !descriptions.has(v) || descriptions.get(v) === name);
   if (!variants.length) continue;
   samples += variants.length;
   const counts = new Map();
   function add(text, weight) {
+    trainingTerms?.add(text);
     const words = text.split(' ');
     const features = phraseGrams(words);
     for (const word of words) for (const gram of wordGrams(word)) features.add(gram);
@@ -64,8 +127,9 @@ for (const [label, name] of descriptions) {
   }
   // Keep the correct spelling and typical contractions well represented.
   for (const variant of variants) add(variant, 1);
-  add(label, variants.length / 3);
-  add(label.split(' ').map(abbreviate).join(' '), variants.length / 5);
+  add(label, variants.length * (extra.has(label) ? 1 : 1 / 3));
+  const short = label.split(' ').map(abbreviate).join(' ');
+  if (!extra.has(label) && !descriptions.has(short)) add(short, variants.length / 5);
 
   // A sparse nearest-centroid classifier. Prune rare noise and store
   // normalized weights in thousandths for small, fast posting lists.
@@ -78,10 +142,12 @@ for (const [label, name] of descriptions) {
 }
 if (new Set(model.names).size !== products.length) throw Error('A product has no training data');
 const json = JSON.stringify(model) + '\n';
-if (process.argv.includes('--check')) {
+if (trainingTerms) {
+  module.exports = trainingTerms;
+} else if (process.argv.includes('--check')) {
   if (fs.readFileSync(output, 'utf8').trim() !== json.trim()) throw Error('Run npm run train:receipts to refresh the model');
 } else {
   fs.writeFileSync(output, json);
 }
-console.log({ products: products.length, samples, prototypes: model.names.length,
+if (!trainingTerms) console.log({ products: products.length, extraLabels: extra.size, samples, prototypes: model.names.length,
   features: Object.keys(model.features).length, bytes: Buffer.byteLength(json) });

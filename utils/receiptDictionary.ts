@@ -50,17 +50,41 @@ export function identifyStore(text: string) {
     }
   }
   // Logos are often unreadable on faded thermal paper.
-  return best || (/\bmetro(?:survey)?\s*\.\s*ca\b/i.test(text) ? 'Metro' : '');
+  if (best) return best;
+  if (/\bmetro(?:survey)?\s*\.\s*ca\b/i.test(text)) return 'Metro';
+  if (/\bn[o0]\s*fr[i1l]lls\b/i.test(text)) return 'No Frills';
+  return '';
 }
 
-type LabelMatch = { name?: string; brand?: string; category?: string };
+// The printer flags are outside the product description. For cropped
+// headers require a repeated distinctive flag before using this format.
+const noFrillsFlag = /\s+(?:H?MRJ|HRJ|MR\.)$/i;
+export function receiptDescriptions(labels: string[], store?: string) {
+  const cropped = !store && labels.filter(label => /\s+H?MRJ$/i.test(label)).length >= 2;
+  const hasHouseBrand = cropped && labels.some(label => /^(?:NN|PC)\s/i.test(label) && noFrillsFlag.test(label));
+  return labels.map(label => {
+    const flagged = (store === 'No Frills' || cropped) && noFrillsFlag.test(label);
+    const clean = flagged ? label.replace(noFrillsFlag, '').replace(/^\d{1,2}[- ]PRODUCE\s+/i, '') : label;
+    const description = clean.replace(/\s+\d+(?:\.\d+)?\s*(?:oz|lb|ct|pk|rl|ml|kg|g|l)$/i, '').trim() || label;
+    // Reuse the label format without assigning a store to an unbranded receipt.
+    return { description, format: flagged && hasHouseBrand ? 'No Frills' : store, packageRemoved: description !== clean };
+  });
+}
+
+type LabelMatch = {
+  name?: string;
+  brand?: string;
+  category?: string;
+  suggestion?: string;
+  department?: string;
+};
 const compact = (value: string) => normalize(value).replace(/ /g, '');
 const retailerLabels = new Map<string, Map<string, { words: string[]; product: LabelMatch }>>();
 for (const [store, entries] of Object.entries(receiptLabels)) {
   const index = new Map<string, { words: string[]; product: LabelMatch }>();
   for (const entry of entries) {
     const category = BUILT_IN_CATEGORIES.find(c => c.label.endsWith(' ' + entry.category))?.label;
-    const product = { name: entry.name, brand: entry.brand, category };
+    const product: LabelMatch = { ...entry, category };
     for (const label of entry.labels) index.set(compact(label), { words: normalize(label).split(' '), product });
   }
   retailerLabels.set(store, index);
@@ -70,6 +94,13 @@ for (const [store, entries] of Object.entries(receiptLabels)) {
 // identify a product. Entries without a name deliberately require review.
 export function receiptProduct(label: string, store?: string) {
   const index = retailerLabels.get(store ?? '');
+  if (!store) {
+    // A cropped receipt may have only one distinctive brand code.
+    // Only offer exact review-only labels, never an automatic match.
+    const code = compact(label.replace(/\s+h?mrj$/i, ''));
+    const candidate = retailerLabels.get('No Frills')?.get(code)?.product;
+    return candidate?.suggestion ? candidate : undefined;
+  }
   if (!index) return;
   const key = compact(label);
   const exact = index.get(key)?.product;
@@ -77,6 +108,7 @@ export function receiptProduct(label: string, store?: string) {
   const words = normalize(label).split(' ');
   let match: LabelMatch | undefined;
   for (const { words: candidate, product } of index.values()) {
+    if (product.suggestion) continue;
     // Short codes and numbers can distinguish two entirely different products.
     if (candidate.length !== words.length) continue;
     const i = words.findIndex((word, j) => word !== candidate[j]);

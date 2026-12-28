@@ -1,5 +1,5 @@
 import { brandKey, oneTypo, productKey } from './dictionary';
-import { ambiguousDescription, brandMatcher, normalize, productWords, receiptProduct, singular, staples } from './receiptDictionary';
+import { ambiguousDescription, brandMatcher, normalize, productWords, receiptDescriptions, receiptProduct, singular, staples } from './receiptDictionary';
 import type { MasterItem, ShoppingListItem, ActiveSession, ShoppingList, BrandVariant } from '../types';
 import { inUnits, ONE, validQuantity, type Quantity } from './quantity';
 import { itemKey, reconcileTrip } from './trip';
@@ -13,14 +13,16 @@ export type ReviewLine = ReceiptLine & Choice & {
   category?: string;
   selected: boolean;
   conflict?: boolean;
-  status: 'Matched' | 'Remembered' | 'Suggested' | 'Review' | 'New' | 'Unmatched' | 'Edited';
+  status: 'Matched' | 'Remembered' | 'Suggested' | 'Review' | 'New' | 'Unmatched' | 'Edited' | 'Not a product';
 };
 
 const shortNames: Record<string, string> = {
   bnls: 'boneless', brst: 'breast', org: 'organic', grn: 'green',
   grnd: 'ground', gnd: 'ground', frz: 'frozen', veg: 'vegetable',
 };
-const displayName = (name: string) => name.replace(/\b[a-z]/g, c => c.toUpperCase());
+const displayName = (name: string) => name.replace(/(^|[\s-])([a-zà-ÿ])/g, c => c.toUpperCase());
+// Preserve catalog spelling, mixed-case names and short acronyms.
+const readableName = (name: string) => name.replace(/\b[A-Z]{4,}\b/g, w => w[0] + w.slice(1).toLowerCase());
 const similarDigits: Record<string, string> = {
   '0': 'o', '1': 'il', '2': 'z', '5': 's', '6': 'g', '8': 'b',
 };
@@ -62,16 +64,21 @@ export function matchReceipt(lines: ReceiptLine[], catalog: MasterItem[], aliase
   for (const product of catalog) for (const token of singular(product.name)) vocabulary.add(token);
   for (const t of targets) for (const token of t.tokens) vocabulary.add(token);
   const learned = new Map(aliases.map(a => [aliasKey(a.label, a.store), a]));
-  const rows = lines.map((line): ReviewLine => {
-    const text = normalize(line.label);
-    const product = receiptProduct(text, storeName);
-    const alias = learned.get(aliasKey(text, storeName)) ?? learned.get(aliasKey(text));
-    const remembered = alias && choices.find(c => c.id === alias.id && c.brand === alias.brand);
+  const descriptions = receiptDescriptions(lines.map(line => line.label), storeName);
+  const rows = lines.map((line, i): ReviewLine => {
+    const { description, format, packageRemoved } = descriptions[i];
+    const text = normalize(description);
+    const product = receiptProduct(text, format);
+    // Preserve the full OCR label for review, corrections and previous mappings.
+    const originalKey = normalize(line.label);
+    const alias = learned.get(aliasKey(originalKey, storeName)) ?? learned.get(aliasKey(originalKey));
+    const departmentMatches = !product?.department || product.department === line.department;
+    const remembered = departmentMatches && alias && choices.find(c => c.id === alias.id && c.brand === alias.brand);
     const unmatched: ReviewLine = { ...line, name: '', brand: '', selected: false, status: 'Unmatched' };
     // Old imports sometimes remembered the unedited OCR label itself.
     // Keep actual user corrections ahead of the retailer dictionary.
-    if (remembered && (!product || (normalize(remembered.name) !== text &&
-        normalize(remembered.brand + ' ' + remembered.name) !== text))) {
+    if (remembered && (!product || (normalize(remembered.name) !== originalKey &&
+        normalize(remembered.brand + ' ' + remembered.name) !== originalKey))) {
       return { ...line, ...remembered, selected: true, status: 'Remembered' };
     }
     function resolveProduct(name: string, brand?: string, category?: string, suggested = false): ReviewLine {
@@ -91,18 +98,21 @@ export function matchReceipt(lines: ReceiptLine[], catalog: MasterItem[], aliase
     }
     if (product) {
       const { name, brand, category } = product;
+      if (product.suggestion && departmentMatches) {
+        return resolveProduct(product.suggestion, brand, category, true);
+      }
       if (!name) return { ...unmatched, brand: checked ? '' : brand ?? '' };
-      return resolveProduct(name, brand, category);
+      return resolveProduct(name, brand, category, packageRemoved);
     }
     if (ambiguousDescription(text)) return unmatched;
 
-    const exact = targets.filter(t => text && (t.name === text ||
-      (t.brand && (t.brand + ' ' + t.name === text || t.name + ' ' + t.brand === text))));
+    const exact = targets.filter(t => originalKey && (t.name === originalKey ||
+      (t.brand && (t.brand + ' ' + t.name === originalKey || t.name + ' ' + t.brand === originalKey))));
     if (exact.length === 1) return { ...line, ...exact[0].choice, selected: true, status: 'Matched' };
 
-    const hint = splitBrand(line.label);
+    const hint = splitBrand(description);
     if (hint === null) return unmatched;
-    const raw = hint?.name ?? line.label;
+    const raw = hint?.name ?? description;
     if (hint && ambiguousDescription(raw)) return unmatched;
     const original = singular(raw);
     const tokens = productWords(raw).map(w => correct(w, vocabulary));
@@ -123,15 +133,20 @@ export function matchReceipt(lines: ReceiptLine[], catalog: MasterItem[], aliase
       const prediction = predictReceiptProduct(raw, require('../data/receiptModel.json') as ReceiptModel);
       if (prediction) return resolveProduct(displayName(prediction), hint?.brand, undefined, true);
     }
+    // A full product label such as "Butter Cookies" should not collapse
+    // into a shorter item such as "Butter" in the shopper's catalog.
+    if (known && best && tokens.slice(-best.tokens.length).join(' ') !== best.tokens.join(' ')) {
+      return resolveProduct(displayName(known), hint?.brand, undefined, true);
+    }
     if (best && !tie) {
-      const plural = !hint && !changed && singular(best.choice.name).join(' ') === original.join(' ');
+      const plural = !packageRemoved && !hint && !changed && singular(best.choice.name).join(' ') === original.join(' ');
       return { ...line, ...best.choice, brand: hint?.brand ?? best.choice.brand,
         selected: plural, status: plural ? 'Matched' : 'Review' };
     }
     if (checked || tie) return unmatched;
 
-    const name = changed && known ? displayName(known) : raw;
-    const selected = !!known && !changed && !hint && /^[a-z ]+$/i.test(raw);
+    const name = known && (changed || raw === raw.toUpperCase()) ? displayName(known) : readableName(raw);
+    const selected = !packageRemoved && !!known && !changed && !hint && /^[a-z ]+$/i.test(raw);
     return { ...line, name, brand: hint?.brand ?? 'no-brand', selected, status: selected ? 'New' : 'Review' };
   });
   // A list can hold one brand per product. Let the shopper choose between

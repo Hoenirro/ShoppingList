@@ -62,3 +62,6 @@ GoogleService-Info.plist
 # generated native folders
 /ios
 /android
+
+# Private receipt corrections shared from development builds
+receipt-training*.json

@@ -4,16 +4,16 @@ const ts = require('typescript');
 const { readFileSync } = require('node:fs');
 
 // Isolate Expo and React Native. No device documents or project config are read.
-function load(name, dependencies = {}, extension = '.ts') {
+function load(name, dependencies = {}, extension = '.ts', dev = false) {
   const source = readFileSync(__dirname + '/../' + name + extension, 'utf8');
   const js = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
   const exports = {};
-  new Function('require', 'exports', js)(id => {
+  new Function('require', 'exports', '__DEV__', js)(id => {
     if (!(id in dependencies)) throw Error('Unknown dependency ' + id);
     return dependencies[id];
-  }, exports);
+  }, exports, dev);
   return exports;
 }
 
@@ -855,6 +855,114 @@ test('classifier defers to retailer rules, confirmed corrections, and the checke
   assert.equal(receiptTools.matchReceipt(lines, catalog, aliases, undefined, 'Metro')[0].name, 'Cooking Oil');
 });
 
+test('No Frills flag cleanup preserves OCR, amounts and the original alias on repeat visits', () => {
+  const input = 'N0 FR1LLS\nNN DISH BRUSH BL HMRJ 2.25\nAVOCADOS MRJ 3.50\nGREEN LENTILS MR. 0.00\nDL MNT MNG NCTR HRJ 1.99';
+  const store = receiptDictionary.identifyStore(input);
+  assert.equal(store, 'No Frills');
+  const { lines } = parseReceipt(input);
+  for (const retailer of [store, '']) {
+    const rows = receiptTools.matchReceipt(lines, [], [], undefined, retailer);
+    assert.deepEqual(rows.map(r => [r.name, r.brand, r.total, r.selected]), [
+      ['Dish Brush', 'No Name', 2.25, true], ['Avocados', 'no-brand', 3.50, true],
+      ['Green Lentils', 'no-brand', 0, true], ['Mango Nectar', 'Del Monte', 1.99, true],
+    ]);
+    assert.equal(rows[0].label, 'NN DISH BRUSH BL HMRJ');
+  }
+  const catalog = [{ id: 'brush', name: 'My Dish Scrubber', variants: [{ brand: 'No Name' }] }];
+  const remembered = [{ label: 'nn dish brush bl hmrj', store, id: 'brush', brand: 'No Name' }];
+  const [first] = receiptTools.matchReceipt(lines, catalog, remembered, undefined, store);
+  assert.equal(first.name, 'My Dish Scrubber');
+  const stale = [{ ...catalog[0], name: lines[0].label }];
+  const [corrected] = receiptTools.matchReceipt(lines, stale, remembered, undefined, store);
+  assert.equal(corrected.name, 'Dish Brush');
+  assert.equal(first.status, 'Remembered');
+  assert.equal(receiptTools.matchReceipt(lines, [], [], undefined, 'Metro')[1].selected, false);
+  assert.equal(receiptTools.matchReceipt([lines[1]], [], [])[0].selected, false);
+  assert.equal(receiptDictionary.identifyStore('Metro\nNO FRILLS 2.00'), 'Metro');
+});
+
+test('confirmed retailer labels distinguish products from short ambiguous descriptions and OCR totals', () => {
+  const { lines, paid } = parseReceipt('Metro\nPORK TILNDERL 1.00\nTREE RIPENED PER 2.00\nSUBTDTAL 3.00\nTOTAL 3.00');
+  const rows = receiptTools.matchReceipt(lines, [], [], undefined, 'Metro');
+  assert.deepEqual(rows.map(r => [r.name, r.selected]), [['Pork Tenderloin', true], ['', false]]);
+  assert.equal(paid, 3);
+  const items = parseReceipt('CORONA HMRJ 1.00\nPC ITALIAN STYL MRJ 2.00\nBLK T MRJ 4.00\nHS SHANP00 HMRJ 3.00');
+  const choices = receiptTools.matchReceipt(items.lines, [], [], undefined, 'No Frills');
+  assert.deepEqual(choices.map(r => [r.name, r.brand, r.selected]), [
+    ['', '', false], ['', "President's Choice", false], ['Black Tea', 'no-brand', true],
+    ['Shampoo', 'Head & Shoulders', true],
+  ]);
+});
+
+test('Metro needs the dairy heading before suggesting eggs and never carries it into produce', () => {
+  const { lines } = parseReceipt('Metro\nSELECTION LARGE 2.99\nDAIRY\nSELECTION LARGE\n9.99\nPRODUCE\nSELECTION LARGE 5.00');
+  const rows = receiptTools.matchReceipt(lines, [], [], undefined, 'Metro');
+  assert.deepEqual(rows.map(r => [r.status, r.name, r.selected]), [
+    ['Unmatched', '', false], ['Suggested', 'Large Eggs', false], ['Unmatched', '', false],
+  ]);
+  assert.equal(rows[1].total, 9.99);
+  const catalog = [{ id: 'eggs', name: 'Large Eggs', variants: [{ brand: 'Selection' }] }];
+  const aliases = [{ label: 'selection large', id: 'eggs', brand: 'Selection', store: 'Metro' }];
+  const repeat = receiptTools.matchReceipt(lines, catalog, aliases, undefined, 'Metro');
+  assert.deepEqual(repeat.map(r => r.selected), [false, true, false]);
+});
+
+test('brand-specific shorthand stays optional on No Frills receipts, including cropped photos', () => {
+  const { lines } = parseReceipt('DUHA kb dk rd sm HMRJ 3.00\nss frutas crsp 2.00\nBread 1.50');
+  for (const store of ['No Frills', '']) {
+    const rows = receiptTools.matchReceipt(lines, [], [], undefined, store);
+    assert.deepEqual(rows.slice(0, 2).map(r => [r.name, r.brand, r.status, r.selected]), [
+      ['Dark Red Kidney Beans', 'Dunya Harvest', 'Suggested', false],
+      ['Crisps', 'SS Frutas', 'Suggested', false],
+    ]);
+    assert.deepEqual(receiptTools.receiptList('Review', rows, []).list.items.map(i => i.name), ['Bread']);
+    assert.deepEqual(receiptTools.rememberMatches([], rows.slice(0, 2), [], store), []);
+  }
+});
+
+test('additional Metro descriptions use shopping names and avoid guessing from truncated fruit labels', () => {
+  const labels = ['UNTCO SUNFL.0IL', 'LEAN GR0UND BEEF', 'TREE RIPENED PEA', 'IRRS.MAPLE BELG.',
+    'SEL.EC.CINNAMON', 'LAY S LIGH. SALT.', 'BAUDUC.CHOC. CHIP', 'COSMIC CRISP APP',
+    'GRANNY SMITH APP', 'ROY.NUTS DRIED C', 'SPRING LETT.MIX', 'TS FETA CHEESE T'];
+  const rows = receiptTools.matchReceipt(labels.map(label => ({ label, total: 1 })), [], [], undefined, 'Metro');
+  assert.deepEqual(rows.filter(r => r.selected).map(r => r.name), [
+    'Sunflower Oil', 'Lean Ground Beef', 'Frozen Maple Belgian Waffles', 'Cinnamon', 'Lightly Salted Potato Chips',
+    'Chocolate Chip Mini Panettone', 'Cosmic Crisp Apples', 'Granny Smith Apples', 'Spring Mix', 'Feta Cheese',
+  ]);
+  assert.equal(rows[2].status, 'Unmatched');
+  assert.equal(rows[9].status, 'Suggested');
+  assert.equal(rows[7].brand, 'no-brand');
+  assert.equal(rows[8].brand, 'no-brand');
+  assert.equal(rows[6].brand, 'Bauducco');
+});
+
+test('public and reviewed spellings help new suggestions without auto-accepting predictions or package changes', () => {
+  assert.ok(new Set(receiptModel.names).size >= 1500);
+  assert.ok(require('../scripts/public-receipt-labels.json').flatMap(([, ...labels]) => labels).length > 1000);
+  const labels = ['ACORN SQSH', 'ALMD BUTTER', 'CHIIPS ORIGL', 'CLRX BLCH 121OZ', 'LYSOL APC 40OZ', 'MILK 2L'];
+  const lines = labels.map(label => ({ label, total: 2.75 }));
+  const rows = receiptTools.matchReceipt(lines, [], [], undefined, 'Walmart');
+  assert.deepEqual(rows.map(r => r.name), ['Acorn Squash', 'Almond Butter', 'Original Potato Chips',
+    'Bleach', 'All Purpose Cleaner', 'Milk']);
+  assert.ok(rows.slice(0, 3).every(r => r.status === 'Suggested'));
+  assert.ok(rows.every((r, i) => !r.selected && r.label === labels[i]));
+  assert.equal(rows[3].brand, 'Clorox');
+  assert.equal(rows[4].brand, 'Lysol');
+  assert.throws(() => receiptTools.receiptList('Test', rows, []), /select at least one product/);
+});
+
+test('receipt names keep catalog spelling and separate a complete product from a shorter catalog match', () => {
+  const labels = ['BUTTER COOKIES', 'AVOCADOS', 'FREE RANGE EGGS', 'BLEUETS SURGELÉS'];
+  const catalog = [{ id: 'butter', name: 'Butter', variants: [{ brand: 'no-brand' }] },
+    { id: 'avocados', name: 'AvOcAdOs', variants: [{ brand: 'no-brand' }] }];
+  const rows = receiptTools.matchReceipt(labels.map(label => ({ label, total: 1 })), catalog, []);
+  assert.deepEqual(rows.map(r => r.name), ['Butter Cookies', 'AvOcAdOs', 'Free Range Eggs', 'Frozen Blueberries']);
+  assert.equal(rows[0].id, undefined);
+  assert.equal(rows[0].selected, false);
+  assert.equal(rows[1].id, 'avocados');
+  assert.equal(rows[3].selected, false);
+});
+
 test('receipt OCR reorders separate price columns and compensates for camera tilt', () => {
   const fragment = (text, x, y) => ({ text, x, y, height: 12, slope: 0.1 });
   const text = receiptText([
@@ -1131,7 +1239,7 @@ test('mock photo through saved list and checkout keeps weights, discounts, paid 
   await store.saveReceiptList(list, products);
   const { items } = await store.getList(list.id);
   assert.deepEqual(items.map(i => [i.name, i.requested, qty.linePrice(i)]), [
-    ['Bananas', measure(0.6, 'kg'), 1.20], ['Bottled Cola', measure(2), 5], ['BREAD', measure(1), 3.50],
+    ['Bananas', measure(0.6, 'kg'), 1.20], ['Bottled Cola', measure(2), 5], ['Bread', measure(1), 3.50],
   ]);
   const checked = items.slice(0, 2);
   const active = { items, checkedItems: Object.fromEntries(checked.map(i => [trip.itemKey(i), { checked: true }])) };
@@ -1144,11 +1252,88 @@ test('mock photo through saved list and checkout keeps weights, discounts, paid 
   assert.equal((await store.getSessions()).length, 0);
 });
 
+function trainingSandbox() {
+  const storage = new Map(), shares = [];
+  let content;
+  class File {
+    constructor(dir, name) { this.uri = dir + name; }
+    get exists() { return content != null; }
+    write(value) { content = value; }
+    delete() { content = undefined; }
+  }
+  const training = load('utils/receiptTraining', {
+    './dictionary': dictionary,
+    '@react-native-async-storage/async-storage': { default: {
+      getItem: k => storage.get(k), setItem: (k, v) => storage.set(k, v), removeItem: k => storage.delete(k),
+    } },
+    'expo-file-system': { Paths: { cache: 'cache/' }, File },
+    'expo-sharing': { isAvailableAsync: async () => true, shareAsync: (uri, options) => shares.push({ uri, options }) },
+  });
+  return { ...training, storage, shares, content: () => content };
+}
+
+test('developer export contains the original guess and final correction only, with one example per store and label', async () => {
+  const t = trainingSandbox();
+  const guess = { label: 'UNICD SUNFL.0IL', name: 'Vegetable Oil', brand: 'no-brand', status: 'Suggested',
+    total: 12.34, id: 'private', quantity: measure(2), selected: false, uri: 'private.jpg' };
+  const fixed = { ...guess, selected: true, status: 'Edited', name: 'Sunflower Oil', brand: 'Unico' };
+  await t.recordCorrections('Metro', [guess], [{ ...fixed, name: 'Oil' }]);
+  await t.recordCorrections('Metro', [guess], [fixed]);
+  await t.recordCorrections('Sobeys', [guess], [fixed]);
+  const rows = await t.loadCorrections();
+  assert.deepEqual(rows.map(r => r.store), ['Sobeys', 'Metro']);
+  assert.deepEqual(rows[1], {
+    store: 'Metro', originalText: guess.label, source: 'Suggested', prediction: 'Vegetable Oil',
+    predictedBrand: null, correctProduct: 'Sunflower Oil', correctBrand: 'Unico', kind: 'product_and_brand',
+  });
+  assert.equal(t.shares.length, 0);
+  await t.exportCorrections(rows.map(r => ({ ...r, imageUri: 'private.jpg', amount: 12.34 })));
+  assert.deepEqual(JSON.parse(t.content()), { version: 1, corrections: rows });
+  assert.equal(t.shares[0].uri, 'cache/receipt-training.json');
+  assert.equal(t.shares[0].options.mimeType, 'application/json');
+  assert.deepEqual(await t.loadCorrections(), rows);
+  assert.deepEqual(await t.removeCorrections(rows[0]), [rows[1]]);
+  assert.equal(t.content(), undefined);
+  t.storage.set('@receipt_matches_v1', 'unchanged');
+  await t.removeCorrections();
+  assert.deepEqual(await t.loadCorrections(), []);
+  assert.equal(t.storage.get('@receipt_matches_v1'), 'unchanged');
+});
+
+test('training ignores price edits, skipped guesses, sensitive labels and metadata, and records explicit negatives', async () => {
+  const t = trainingSandbox();
+  const guess = { label: 'BREAD', name: 'Bread', brand: 'no-brand', status: 'New', selected: true };
+  const edited = { ...guess, status: 'Edited', name: 'Rye Bread' };
+  for (const final of [guess, { ...edited, selected: false }, { ...edited, name: 'bread', brand: 'Generic', total: 2, quantity: measure(2) },
+    { ...edited, name: 'example@example.com' }, { ...edited, brand: 'Account 123' }]) {
+    await t.recordCorrections('', [guess], [final]);
+  }
+  for (const label of ['Loyalty card', 'DEBIT', 'Code 12 34 56', 'Call (123) 456-1234', 'TOTAL $12.34', 'Milk\nCustomer']) {
+    await t.recordCorrections('', [{ ...guess, label }], [{ ...edited, label }]);
+  }
+  await t.recordCorrections('Metro', [guess, guess], [edited, { ...edited, name: 'Corn Bread' }]);
+  assert.equal(t.storage.size, 0);
+  const originals = [guess, { ...guess, label: 'SNACK', name: '', status: 'Unmatched' },
+    { ...guess, label: 'Promo' }, { ...guess, label: 'Rye' }];
+  await t.recordCorrections('', originals, [
+    { ...guess, status: 'Edited', brand: 'New Brand' },
+    { ...edited, label: 'SNACK', name: 'Pretzels' },
+    { ...guess, label: 'Promo', status: 'Not a product', selected: false },
+    { ...edited, label: 'Rye' },
+  ]);
+  const rows = await t.loadCorrections();
+  assert.deepEqual(rows.map(r => r.kind), ['brand', 'unidentified', 'not_product', 'product']);
+  assert.equal(rows[1].prediction, null);
+  assert.equal(rows[2].correctProduct, null);
+});
+
 test('receipt review waits for confirmation and skips unknown checkout lines in one tap', async () => {
   const react = require('react');
-  for (const mode of ['list', 'trip']) {
+  for (const dev of [false, true]) for (const mode of ['list', 'trip']) {
     const { store, files } = sandbox();
     const state = [], calls = [], prompts = [];
+    const training = trainingSandbox();
+    let applyOK = true;
     let cursor;
     const { ReceiptScanner } = load('components/ReceiptScanner', {
       react: { useMemo: fn => fn(), useRef: current => ({ current }), useState(value) {
@@ -1174,13 +1359,15 @@ test('receipt review waits for confirmation and skips unknown checkout lines in 
       '../utils/brands': load('utils/brands'), '../utils/storage': { ShoppingListStorage: store },
       '../utils/receiptScanner': { canScan: false, loadMatches: async () => [], saveMatches: async () => {} },
       './ReceiptLineEditor': { ReceiptLineEditor: 'editor' },
-    }, '.tsx');
+      ...(dev ? { './ReceiptTrainingPanel': { ...training, ReceiptTrainingPanel: 'training' } } : {}),
+    }, '.tsx', dev);
     function render() {
       cursor = 0;
       const controls = new Map();
       function visit(element) {
         if (!react.isValidElement(element)) return;
         const p = element.props;
+        if (element.type === 'editor' || element.type === 'training') controls.set(element.type, p);
         if (element.type === 'list') {
           visit(p.ListHeaderComponent);
           for (const item of p.data) visit(p.renderItem({ item }));
@@ -1189,8 +1376,14 @@ test('receipt review waits for confirmation and skips unknown checkout lines in 
         react.Children.forEach(p.children, visit);
       }
       visit(ReceiptScanner({ mode, checked: [apples], initialName: 'Sunday',
-        created: id => calls.push(id), apply: async (...args) => { calls.push(args); return true; }, close() {} }));
+        created: id => calls.push(id), apply: async (...args) => { calls.push(args); return applyOK; }, close() {} }));
       return controls;
+    }
+    assert.equal(render().has('Training data'), dev);
+    if (dev) {
+      render().get('Training data').onPress();
+      assert.ok(render().has('training'));
+      render().get('Back').onPress();
     }
     render().get('Paste receipt text').onPress();
     render().get('Receipt text').onChangeText('Apples 2.40\nMints 1.20\nTotal 3.78');
@@ -1241,6 +1434,32 @@ test('receipt review waits for confirmation and skips unknown checkout lines in 
       await render().get('Apply to trip').onPress();
       assert.equal(calls[2][1], 2.40);
     }
+    assert.deepEqual(await training.loadCorrections(), []);
+    if (dev) {
+      render().get('Back').onPress();
+      render().get('Receipt text').onChangeText('Metro\nSELECTION LARGE 3.99\nBread 2.00');
+      await render().get('Read text').onPress();
+      if (render().has('Review skipped lines (1)')) render().get('Review skipped lines (1)').onPress();
+      render().get('Identify SELECTION LARGE').onPress();
+      const editor = render().get('editor');
+      editor.onNotProduct();
+      render().get('Identify SELECTION LARGE').onPress();
+      const change = render().get('editor');
+      const chosen = mode === 'trip' ? change.choices[0] : { name: 'Eggs', brand: 'Selection' };
+      change.onSave({ ...change.line, ...chosen, status: 'Edited', selected: true });
+      assert.deepEqual(await training.loadCorrections(), []);
+      if (mode === 'trip') {
+        applyOK = false;
+        await render().get('Apply to trip').onPress();
+        assert.deepEqual(await training.loadCorrections(), []);
+        applyOK = true;
+      }
+      await render().get(mode === 'list' ? 'Create list' : 'Apply to trip').onPress();
+      const corrections = await training.loadCorrections();
+      assert.equal(corrections.length, 1);
+      assert.equal(corrections[0].source, 'Unmatched');
+      assert.equal(corrections[0].correctProduct, chosen.name);
+    }
   }
 });
 
@@ -1254,9 +1473,9 @@ test('Metro separates savings, actual discounts, deposits, split counts and weig
   assert.equal(receiptDictionary.identifyStore(input), 'Metro');
   const r = parseReceipt(input);
   assert.deepEqual(r.lines, [
-    { label: 'COKE BOTTLE', total: 7, discount: 1, quantity: measure(2) },
-    { label: 'SDLESS RED GRAPE', total: 3, quantity: measure(0.5, 'kg') },
-    { label: 'WHITE POTATO', total: 1, quantity: measure(0.25, 'kg') },
+    { label: 'COKE BOTTLE', department: 'GROCERY', total: 7, discount: 1, quantity: measure(2) },
+    { label: 'SDLESS RED GRAPE', department: 'PRODUCE', total: 3, quantity: measure(0.5, 'kg') },
+    { label: 'WHITE POTATO', department: 'PRODUCE', total: 1, quantity: measure(0.25, 'kg') },
   ]);
   assert.equal(r.adjustments, 0);
   assert.equal(r.paid, 12);
@@ -1336,7 +1555,7 @@ test('receipt weight calculations never become names or change unrelated product
 test('receipt skips nonproducts and leaves unfamiliar labels out of new lists by default', () => {
   const input = 'ITEM COUNT 1.00\nYOU SAVE 2.50\nWWW.SHOP.CA 2.40\nXXX 1.00\nUNKNOWN RECEIPT TEXT 4.29\nMilk 3.99';
   const rows = receiptTools.matchReceipt(parseReceipt(input).lines, [], []);
-  assert.deepEqual(rows.map(r => [r.name, r.selected]), [['UNKNOWN RECEIPT TEXT', false], ['Milk', true]]);
+  assert.deepEqual(rows.map(r => [r.name, r.selected]), [['Unknown Receipt Text', false], ['Milk', true]]);
   const saved = receiptTools.receiptList('Usual', rows, []);
   assert.deepEqual(saved.products.map(p => p.name), ['Milk']);
   assert.deepEqual(receiptTools.rememberMatches([], rows, saved.list.items).map(a => a.label), ['milk']);
@@ -1411,6 +1630,7 @@ test('Canadian dictionaries have distinct keys, valid store links and no duplica
         seen.add(key);
         const match = receiptDictionary.receiptProduct(label, store);
         assert.equal(match.name, entry.name);
+        assert.equal(match.suggestion, entry.suggestion);
         if (entry.category) assert.ok(match.category?.endsWith(' ' + entry.category), label);
       }
     }

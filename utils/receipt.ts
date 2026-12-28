@@ -5,6 +5,7 @@ import { identifyStore } from './receiptDictionary';
 type Fragment = { text: string; x: number; y: number; height: number; slope: number };
 export type ReceiptLine = {
   label: string;
+  department?: string;
   total: number;
   quantity?: Quantity;
   discount?: number;
@@ -37,7 +38,7 @@ export function receiptText(fragments: Fragment[]) {
 
 const money = /(?:^|\s|(?=[$€£]))(-?\s*[$€£]?\s*\d{0,6}[.,]\d{2})\s*(-)?\s*(?:[A-Z]{1,2}|\*)?$/i;
 const summary = /^(?:(?:grand |net |final )?total(?: paid| amount| due| sale)?|amount (?:due|paid)|montant total)\s*[:=]*$/i;
-const subtotal = /^(?:sub\s*total|sous[- ]total)\s*[:=]*$/i;
+const subtotal = /^(?:sub\s*t[o0d]tal|sous[- ]total)\s*[:=]*$/i;
 const tax = /^(?:[$€£]?\d+[.,]\d{2}\s+)?(?:[hpqg]st|tvq|tps|tax(?:es)?)\b/i;
 const payment = /^(?:cash|change|debit|credit|visa|master\s*card|amex|payment|tender|interac|balance)\b/i;
 const footer = /^(?:sub\s*total|sous[- ]total|total\b|tax(?:es)?\b|[hpqg]st\b|tps\b|tvq\b|[hpqg]st\/|you saved\b|total savings\b|points\b|rounding\b)/i;
@@ -82,6 +83,7 @@ export function parseReceipt(text: string, store = identifyStore(text)): Receipt
   let taxCents: number | undefined;
   let totalCents: number | undefined;
   let conflictingTotals = false;
+  let section: string | undefined;
   let pendingSummary = '';
   let pending = '';
   let pendingRate: ReturnType<typeof measurement>;
@@ -134,7 +136,9 @@ export function parseReceipt(text: string, store = identifyStore(text)): Receipt
     // Positive promotional amounts often repeat savings already applied.
     // Only a signed reduction can change an item price.
     const saving = /^sav[i1l][a-z]{2}s?\b/i.test(label);
-    if (metadata.test(label) || deposit.test(label) || (store === 'Metro' && department.test(label)) ||
+    const heading = store === 'Metro' && department.test(label);
+    if (heading) section = label.toUpperCase();
+    if (metadata.test(label) || deposit.test(label) || heading ||
         (!negative && (saving || discount.test(label)))) {
       pending = ''; pendingRate = undefined; previous = undefined; continue;
     }
@@ -200,6 +204,7 @@ export function parseReceipt(text: string, store = identifyStore(text)): Receipt
     label = label.replace(/\s+\d{8,16}$/, '').replace(/\s+/g, ' ').trim();
     if (!productLabel(label)) continue;
     previous = { label, total: cents / 100, quantity };
+    if (section) previous.department = section;
     receipt.lines.push(previous);
   }
   if (subtotalCents != null) {
