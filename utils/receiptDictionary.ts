@@ -23,6 +23,10 @@ for (const p of products) {
   }
 }
 
+export function ambiguousDescription(name: string) {
+  return descriptions.get(normalize(name)) === null;
+}
+
 export function productWords(name: string) {
   const key = normalize(name);
   // Full phrases take priority over individual abbreviations, especially in French.

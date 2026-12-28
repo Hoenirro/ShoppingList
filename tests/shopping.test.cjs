@@ -792,7 +792,68 @@ test('quantity editor supports steppers, measured purchases, clearing totals, in
 });
 
 const { receiptText, parseReceipt } = load('utils/receipt', { './quantity': qty, './receiptDictionary': receiptDictionary });
-const receiptTools = load('utils/receiptMatching', { './quantity': qty, './trip': trip, './dictionary': dictionary, './receiptDictionary': receiptDictionary });
+const classifier = load('utils/receiptClassifier');
+const receiptModel = require('../data/receiptModel.json');
+const receiptTools = load('utils/receiptMatching', {
+  './quantity': qty, './trip': trip, './dictionary': dictionary, './receiptDictionary': receiptDictionary,
+  './receiptClassifier': classifier, '../data/receiptModel.json': receiptModel,
+});
+
+test('offline classifier covers the bilingual dictionary and refuses ambiguous or unrelated descriptions', () => {
+  const labels = data['../data/products.json'].default.map(p => p.name);
+  assert.deepEqual(new Set(receiptModel.names), new Set(labels));
+  for (const [input, expected] of [
+    ['Sunflwr 0il', 'Sunflower oil'], ['BNLSS CHCKN BRST', 'Boneless chicken breast'],
+    ['FROMAG CHEDDAR', 'Cheddar cheese'], ['SDLESS RED GRP', 'Seedless red grapes'],
+  ]) assert.equal(classifier.predictReceiptProduct(input, receiptModel), expected, input);
+  for (const input of ['Raisins', '???', 'TREE RIPENED PEA', 'SELECTION LARGE', 'UNKNOWN RECEIPT TEXT',
+    'SUNSET HOTHOUSE', 'Chicken shampoo', '1.165 kg @ $6.59/kg', 'TOTAL 42.00', 'milk 1234']) {
+    assert.equal(classifier.predictReceiptProduct(input, receiptModel), undefined, input);
+  }
+  assert.notEqual(classifier.predictReceiptProduct('Milk chocolate', receiptModel), 'Chocolate milk');
+  const mixed = receiptTools.matchReceipt(parseReceipt('Milk chocolate 1.99\nRAISINS 2.00').lines, [], []);
+  assert.equal(mixed[0].name, 'Milk chocolate');
+  assert.equal(mixed[1].selected, false);
+});
+
+test('suggestions preserve OCR evidence and never enter a list or personal memory without confirmation', () => {
+  const lines = parseReceipt('Unico SUNFLWR 0IL 4.25\nSDLESS RED GRP\n0.500 kg @ 4.00/kg 2.00\nBread 1.50').lines;
+  const rows = receiptTools.matchReceipt(lines, [], [], undefined, 'Metro');
+  assert.deepEqual(rows.slice(0, 2).map(r => [r.name, r.brand, r.selected, r.status]), [
+    ['Sunflower Oil', 'Unico', false, 'Suggested'], ['Seedless Red Grapes', 'no-brand', false, 'Suggested'],
+  ]);
+  assert.equal(rows[0].label, 'Unico SUNFLWR 0IL');
+  assert.equal(rows[1].total, 2);
+  assert.deepEqual(rows[1].quantity, measure(0.5, 'kg'));
+  const skipped = receiptTools.receiptList('Weekly', rows, []);
+  assert.deepEqual(skipped.list.items.map(i => i.name), ['Bread']);
+  assert.deepEqual(receiptTools.rememberMatches([], rows, skipped.list.items).map(a => a.label), ['bread']);
+  rows[0].selected = true;
+  const saved = receiptTools.receiptList('Weekly', rows, []);
+  const learned = receiptTools.rememberMatches([], rows, saved.list.items, 'Metro');
+  const next = receiptTools.matchReceipt(lines, saved.products, learned, undefined, 'Metro');
+  assert.equal(next[0].status, 'Remembered');
+  assert.equal(next[0].selected, true);
+  assert.equal(next[1].selected, false);
+});
+
+test('classifier defers to retailer rules, confirmed corrections, and the checked brand', () => {
+  const lines = parseReceipt('Unico SUNFLWR 0IL 4.25\nPORK TENDERL 6.00\nSUNSET HOTHOUSE 1.00').lines;
+  const checked = [{ masterItemId: 'oil', name: 'Sunflower Oil', brand: 'Unico' }];
+  const rows = receiptTools.matchReceipt(lines, [], [], checked);
+  assert.equal(rows[0].id, 'oil');
+  assert.equal(rows[0].selected, false);
+  assert.equal(rows[1].id, undefined);
+  const other = receiptTools.matchReceipt(lines, [], [], [{ ...checked[0], brand: 'Other' }]);
+  assert.equal(other[0].id, undefined);
+  const metro = receiptTools.matchReceipt(lines, [], [], undefined, 'Metro');
+  assert.equal(metro[1].status, 'New');
+  assert.equal(metro[1].selected, true);
+  assert.equal(metro[2].status, 'Unmatched');
+  const aliases = [{ label: 'unico sunflwr 0il', id: 'pantry', brand: 'Unico', store: 'Metro' }];
+  const catalog = [{ id: 'pantry', name: 'Cooking Oil', variants: [{ brand: 'Unico' }] }];
+  assert.equal(receiptTools.matchReceipt(lines, catalog, aliases, undefined, 'Metro')[0].name, 'Cooking Oil');
+});
 
 test('receipt OCR reorders separate price columns and compensates for camera tilt', () => {
   const fragment = (text, x, y) => ({ text, x, y, height: 12, slope: 0.1 });

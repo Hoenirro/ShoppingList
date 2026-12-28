@@ -1,8 +1,9 @@
 import { brandKey, oneTypo, productKey } from './dictionary';
-import { brandMatcher, normalize, productWords, receiptProduct, singular, staples } from './receiptDictionary';
+import { ambiguousDescription, brandMatcher, normalize, productWords, receiptProduct, singular, staples } from './receiptDictionary';
 import type { MasterItem, ShoppingListItem, ActiveSession, ShoppingList, BrandVariant } from '../types';
 import { inUnits, ONE, validQuantity, type Quantity } from './quantity';
 import { itemKey, reconcileTrip } from './trip';
+import { predictReceiptProduct, type ReceiptModel } from './receiptClassifier';
 import type { ReceiptLine } from './receipt';
 
 export type Alias = { label: string; id: string; brand: string; store?: string };
@@ -12,13 +13,14 @@ export type ReviewLine = ReceiptLine & Choice & {
   category?: string;
   selected: boolean;
   conflict?: boolean;
-  status: 'Matched' | 'Remembered' | 'Review' | 'New' | 'Unmatched' | 'Edited';
+  status: 'Matched' | 'Remembered' | 'Suggested' | 'Review' | 'New' | 'Unmatched' | 'Edited';
 };
 
 const shortNames: Record<string, string> = {
   bnls: 'boneless', brst: 'breast', org: 'organic', grn: 'green',
   grnd: 'ground', gnd: 'ground', frz: 'frozen', veg: 'vegetable',
 };
+const displayName = (name: string) => name.replace(/\b[a-z]/g, c => c.toUpperCase());
 const similarDigits: Record<string, string> = {
   '0': 'o', '1': 'il', '2': 'z', '5': 's', '6': 'g', '8': 'b',
 };
@@ -72,14 +74,12 @@ export function matchReceipt(lines: ReceiptLine[], catalog: MasterItem[], aliase
         normalize(remembered.brand + ' ' + remembered.name) !== text))) {
       return { ...line, ...remembered, selected: true, status: 'Remembered' };
     }
-    if (product) {
-      const { name, brand, category } = product;
-      if (!name) return { ...unmatched, brand: checked ? '' : brand ?? '' };
+    function resolveProduct(name: string, brand?: string, category?: string, suggested = false): ReviewLine {
       const key = singular(name).join(' ');
       const same = targets.filter(t => t.tokens.join(' ') === key);
       const compatible = same.filter(t => !brand || brandKey(t.choice.brand) === brandKey(brand));
       if (compatible.length === 1) {
-        return { ...line, ...compatible[0].choice, selected: true, status: 'Matched' };
+        return { ...line, ...compatible[0].choice, selected: !suggested, status: suggested ? 'Suggested' : 'Matched' };
       }
       if (checked || compatible.length > 1) return unmatched;
       // A new brand can reuse the product, but never overwrite a trip variant.
@@ -87,8 +87,14 @@ export function matchReceipt(lines: ReceiptLine[], catalog: MasterItem[], aliase
       if (ids.size > 1) return unmatched;
       const existing = same[0]?.choice;
       return { ...line, name: existing?.name ?? name, id: existing?.id, category,
-        brand: brand ?? 'no-brand', selected: true, status: 'New' };
+        brand: brand ?? 'no-brand', selected: !suggested, status: suggested ? 'Suggested' : 'New' };
     }
+    if (product) {
+      const { name, brand, category } = product;
+      if (!name) return { ...unmatched, brand: checked ? '' : brand ?? '' };
+      return resolveProduct(name, brand, category);
+    }
+    if (ambiguousDescription(text)) return unmatched;
 
     const exact = targets.filter(t => text && (t.name === text ||
       (t.brand && (t.brand + ' ' + t.name === text || t.name + ' ' + t.brand === text))));
@@ -97,6 +103,7 @@ export function matchReceipt(lines: ReceiptLine[], catalog: MasterItem[], aliase
     const hint = splitBrand(line.label);
     if (hint === null) return unmatched;
     const raw = hint?.name ?? line.label;
+    if (hint && ambiguousDescription(raw)) return unmatched;
     const original = singular(raw);
     const tokens = productWords(raw).map(w => correct(w, vocabulary));
     const changed = tokens.length !== original.length || tokens.some((w, i) => w !== original[i]);
@@ -109,6 +116,13 @@ export function matchReceipt(lines: ReceiptLine[], catalog: MasterItem[], aliase
     const best = ranked[0];
     const tie = ranked[1] && ranked[1].tokens.length === best.tokens.length &&
       (ranked[1].choice.id !== best.choice.id || !hint);
+    const known = staples.get(tokens.join(' '));
+    // The model only fills gaps. Keep remembered choices, store descriptions,
+    // complete dictionary matches and explicit catalog choices in control.
+    if (!known && !tie && (!best || best.tokens.length < tokens.length)) {
+      const prediction = predictReceiptProduct(raw, require('../data/receiptModel.json') as ReceiptModel);
+      if (prediction) return resolveProduct(displayName(prediction), hint?.brand, undefined, true);
+    }
     if (best && !tie) {
       const plural = !hint && !changed && singular(best.choice.name).join(' ') === original.join(' ');
       return { ...line, ...best.choice, brand: hint?.brand ?? best.choice.brand,
@@ -116,8 +130,7 @@ export function matchReceipt(lines: ReceiptLine[], catalog: MasterItem[], aliase
     }
     if (checked || tie) return unmatched;
 
-    const known = staples.get(tokens.join(' '));
-    const name = changed && known ? known.replace(/\b[a-z]/g, c => c.toUpperCase()) : raw;
+    const name = changed && known ? displayName(known) : raw;
     const selected = !!known && !changed && !hint && /^[a-z ]+$/i.test(raw);
     return { ...line, name, brand: hint?.brand ?? 'no-brand', selected, status: selected ? 'New' : 'Review' };
   });

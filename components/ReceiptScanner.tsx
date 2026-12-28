@@ -210,7 +210,7 @@ export function ReceiptScanner(props: Props) {
           </Text>
           <View style={styles.row}>
             <Text style={{ color: line.selected ? theme.success : theme.textMuted }}>
-              {addsBrand ? 'New brand' : line.selected && line.status === 'Review' ? 'Confirmed' : line.status}{q ? ' · ' + quantityLabel(q) : ''}
+              {addsBrand ? 'New brand' : line.selected && (line.status === 'Review' || line.status === 'Suggested') ? 'Confirmed' : line.status}{q ? ' · ' + quantityLabel(q) : ''}
             </Text>
             <Text style={[styles.item, { color: theme.text }]}>
               {before != null && before !== line.total ? '$' + before.toFixed(2) + ' → ' : ''}${line.total.toFixed(2)}

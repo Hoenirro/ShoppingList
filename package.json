@@ -4,6 +4,7 @@
   "main": "index.ts",
   "scripts": {
     "start": "expo start",
+    "train:receipts": "node scripts/train-receipts.cjs",
     "test": "node --test tests/shopping.test.cjs",
     "android": "expo run:android",
     "ios": "expo run:ios",
