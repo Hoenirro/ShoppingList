@@ -12,7 +12,7 @@ import { brandLabel } from '../utils/brands';
 import { linePrice, quantityLabel } from '../utils/quantity';
 import { amount } from '../utils/trip';
 import { parseReceipt } from '../utils/receipt';
-import { matchReceipt, receiptChoices, receiptList, type Choice, type ReviewLine } from '../utils/receiptMatching';
+import { conflictsWithSelection, matchReceipt, receiptChoices, receiptList, type Choice, type ReviewLine } from '../utils/receiptMatching';
 import { canScan, loadMatches, pickReceipt, readPhoto, saveMatches } from '../utils/receiptScanner';
 import { ShoppingListStorage } from '../utils/storage';
 import { ReceiptLineEditor } from './ReceiptLineEditor';
@@ -43,6 +43,7 @@ export function ReceiptScanner(props: Props) {
   const [paid, setPaid] = useState('');
   const [store, setStore] = useState('');
   const [adjustments, setAdjustments] = useState(0);
+  const [unverifiedTotal, setUnverifiedTotal] = useState<number>();
   const [subtotalMismatch, setSubtotalMismatch] = useState(false);
   const [editing, setEditing] = useState<number>();
   const [showSkipped, setShowSkipped] = useState(false);
@@ -82,12 +83,13 @@ export function ReceiptScanner(props: Props) {
       }
       const retailer = identifyStore(input);
       const receipt = parseReceipt(input, retailer);
-      if (!receipt.lines.length && (!trip || receipt.paid == null)) {
+      if (!receipt.lines.length && (!trip || (receipt.paid == null && receipt.unverifiedTotal == null))) {
         Alert.alert('No priced items found', 'Try a sharper photo with both columns visible, or edit the text.');
         return;
       }
       const [catalog, aliases] = await Promise.all([ShoppingListStorage.getAllMasterItems(), loadMatches()]);
       setChoices(receiptChoices(catalog, checked));
+      setUnverifiedTotal(receipt.unverifiedTotal);
       setPaid(receipt.paid?.toFixed(2) ?? '');
       setAdjustments(receipt.adjustments);
       setSubtotalMismatch(!!receipt.subtotalMismatch);
@@ -127,10 +129,20 @@ export function ReceiptScanner(props: Props) {
   }
 
   const update = (index: number, line: ReviewLine) => {
-    setLines(prev => prev.map((old, i) => i === index ? line : old));
-    if (!line.selected && selected.length === 1 && lines[index].selected) setShowSkipped(true);
-    else if (skipped === 1 && !lines[index].selected) setShowSkipped(false);
-    setEditing(undefined);
+    const conflicts = (old: ReviewLine, i: number) => i !== index && conflictsWithSelection(old, line);
+    const apply = () => {
+      const next = lines.map((old, i) => i === index ? line :
+        conflicts(old, i) ? { ...old, selected: false, conflict: true } : old);
+      setLines(next);
+      if (!next.some(r => r.selected)) setShowSkipped(true);
+      else if (next.every(r => r.selected)) setShowSkipped(false);
+      setEditing(undefined);
+    };
+    if (lines.some(conflicts)) {
+      Alert.alert('Replace selection?', 'This will skip the other brand or incompatible quantity for ' + line.name + '.', [
+        { text: 'Cancel', style: 'cancel' }, { text: 'Replace', onPress: apply },
+      ]);
+    } else apply();
   };
   const button = (label: string, press: () => void, primary = false, disabled = false) => (
     <TouchableOpacity accessibilityRole="button" disabled={disabled} onPress={press}
@@ -146,10 +158,13 @@ export function ReceiptScanner(props: Props) {
       {trip ? (
         <>
           <Text style={note}>{lines.length ? 'Only selected lines update checked items. Other prices stay as entered.'
-            : 'Only the receipt total was readable. Your item prices will stay unchanged.'}</Text>
+            : 'No items were readable. Your item prices will stay unchanged.'}</Text>
+          {unverifiedTotal != null && <Text style={[styles.note, { color: theme.text, fontWeight: '700' }]}>
+            The scanned total of ${unverifiedTotal.toFixed(2)} needs checking. Enter the amount paid or leave this blank to skip the scanned total.
+          </Text>}
           <Text style={c.label}>Receipt total including tax</Text>
           <TextInput style={c.input} keyboardType="decimal-pad" accessibilityLabel="Receipt total" selectTextOnFocus
-            value={paid} onChangeText={setPaid} placeholder="Use cart total" placeholderTextColor={theme.placeholder} />
+            value={paid} onChangeText={setPaid} placeholder="Skip scanned total" placeholderTextColor={theme.placeholder} />
         </>
       ) : (
         <>
@@ -201,6 +216,7 @@ export function ReceiptScanner(props: Props) {
               {before != null && before !== line.total ? '$' + before.toFixed(2) + ' → ' : ''}${line.total.toFixed(2)}
             </Text>
           </View>
+          {line.conflict && !line.selected && <Text style={note}>Choose one brand and compatible units for this product.</Text>}
           {!!line.discount && <Text style={note}>Includes ${line.discount.toFixed(2)} off</Text>}
         </TouchableOpacity>
       </View>

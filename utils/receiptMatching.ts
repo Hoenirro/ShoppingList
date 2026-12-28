@@ -11,6 +11,7 @@ export type Choice = { id?: string; name: string; brand: string };
 export type ReviewLine = ReceiptLine & Choice & {
   category?: string;
   selected: boolean;
+  conflict?: boolean;
   status: 'Matched' | 'Remembered' | 'Review' | 'New' | 'Unmatched' | 'Edited';
 };
 
@@ -59,7 +60,7 @@ export function matchReceipt(lines: ReceiptLine[], catalog: MasterItem[], aliase
   for (const product of catalog) for (const token of singular(product.name)) vocabulary.add(token);
   for (const t of targets) for (const token of t.tokens) vocabulary.add(token);
   const learned = new Map(aliases.map(a => [aliasKey(a.label, a.store), a]));
-  return lines.map((line): ReviewLine => {
+  const rows = lines.map((line): ReviewLine => {
     const text = normalize(line.label);
     const product = receiptProduct(text, storeName);
     const alias = learned.get(aliasKey(text, storeName)) ?? learned.get(aliasKey(text));
@@ -120,28 +121,57 @@ export function matchReceipt(lines: ReceiptLine[], catalog: MasterItem[], aliase
     const selected = !!known && !changed && !hint && /^[a-z ]+$/i.test(raw);
     return { ...line, name, brand: hint?.brand ?? 'no-brand', selected, status: selected ? 'New' : 'Review' };
   });
+  // A list can hold one brand per product. Let the shopper choose between
+  // conflicting scans without blocking the rest of the basket.
+  for (const group of selectedGroups(rows)) {
+    if (group.some(row => compatibleCount(group[0], row) == null)) {
+      for (const row of group) {
+        row.selected = false;
+        row.status = 'Review';
+        row.conflict = true;
+      }
+    }
+  }
+  return rows;
+}
+
+function compatibleCount(first: ReviewLine, row: ReviewLine) {
+  if (brandKey(first.brand) !== brandKey(row.brand) || (first.id && row.id && first.id !== row.id)) return;
+  return inUnits(row.quantity ?? ONE, (first.quantity ?? ONE).unit);
+}
+
+export function conflictsWithSelection(row: ReviewLine, next: ReviewLine) {
+  return row.selected && next.selected && productKey(row.name) === productKey(next.name) &&
+    compatibleCount(row, next) == null;
+}
+
+function selectedGroups(rows: ReviewLine[]) {
+  const groups = new Map<string, ReviewLine[]>();
+  for (const row of rows) {
+    if (!row.selected) continue;
+    const key = productKey(row.name);
+    const group = groups.get(key) ?? [];
+    group.push(row);
+    groups.set(key, group);
+  }
+  return [...groups.values()];
 }
 
 // The current list model has one row per product. Combine compatible purchases,
 // and ask for a correction instead of silently losing a brand or measurement.
 export function combineLines(rows: ReviewLine[]) {
-  const groups = new Map<string, ReviewLine[]>();
-  for (const row of rows) {
-    if (!row.selected) continue;
-    if (!row.name.trim() || !Number.isSafeInteger(Math.round(row.total * 100)) || row.total < 0 ||
-        (row.quantity && !validQuantity(row.quantity))) throw Error('Check the item name, quantity and price.');
-    const group = groups.get(productKey(row.name)) ?? [];
-    group.push(row);
-    groups.set(productKey(row.name), group);
-  }
-  return [...groups.values()].map(group => {
+  return selectedGroups(rows).map(group => {
+    for (const row of group) {
+      if (!row.name.trim() || !Number.isSafeInteger(Math.round(row.total * 100)) || row.total < 0 ||
+          (row.quantity && !validQuantity(row.quantity))) throw Error('Check the item name, quantity and price.');
+    }
     const first = group[0];
     if (group.length === 1) return first;
     const unit = (first.quantity ?? ONE).unit;
     let value = 0, cents = 0;
     for (const row of group) {
-      const count = inUnits(row.quantity ?? ONE, unit);
-      if (count == null || brandKey(row.brand) !== brandKey(first.brand) || (row.id && first.id && row.id !== first.id)) {
+      const count = compatibleCount(first, row);
+      if (count == null) {
         throw Error('Choose one brand and compatible units for ' + first.name + ', or skip a duplicate.');
       }
       value += count;

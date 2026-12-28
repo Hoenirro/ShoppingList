@@ -803,6 +803,26 @@ test('receipt OCR reorders separate price columns and compensates for camera til
   assert.equal(text, 'MILK 1.00\nBREAD 2.50');
 });
 
+test('tilted product rows keep the correct prices when the OCR price column reports zero slope', () => {
+  const rows = [['APPLES', '2.00'], ['BREAD', '3.00'], ['MILK', '4.00'], ['TOTAL', '9.00']];
+  for (const slope of [-0.08, 0, 0.08]) {
+    const fragments = rows.flatMap(([name, price], i) => [
+      { text: name, x: 10, y: 20 * i + 10 * slope, height: 13, slope },
+      { text: price, x: 270, y: 20 * i + 270 * slope, height: 13, slope: 0 },
+    ]);
+    const receipt = parseReceipt(receiptText(fragments.reverse()));
+    assert.deepEqual(receipt.lines.map(line => [line.label, line.total]), [['APPLES', 2], ['BREAD', 3], ['MILK', 4]]);
+    assert.equal(receipt.paid, 9);
+  }
+});
+
+test('tax registration headers, price flags and widely spaced totals survive OCR', () => {
+  const result = parseReceipt('Metro\nHST R000000000\nMilk 3.50 G\nS U B T O T A L 3 .50\nT 0 T A L 3 .50');
+  assert.equal(result.paid, 3.5);
+  assert.equal(result.subtotalMismatch, false);
+  assert.deepEqual(result.lines.map(line => [line.label, line.total]), [['Milk', 3.5]]);
+});
+
 test('receipt parser separates quantity, line total, coupons, taxes and amount paid', () => {
   const r = parseReceipt([
     'Store 123', 'Cashier 1', '000123456789 APPLES', '0.650 kg @ $3.80/kg 2.47',
@@ -828,6 +848,45 @@ test('receipt parser understands decimals, split rates and package sizes without
   assert.equal(r.paid, 10.19);
   assert.equal(parseReceipt('TOTAL 0.00').paid, 0);
   assert.equal(parseReceipt('No product prices\nVISA 1.23').lines.length, 0);
+});
+
+test('a paid receipt never replaces its total with change or a zero balance', () => {
+  const text = 'Milk 4.30\nSubtotal\n4.30\nTotal\n$4.30\nVISA 4.30\nBalance Due 0.00';
+  const result = parseReceipt(text);
+  assert.equal(result.paid, 4.30);
+  assert.equal(result.subtotalMismatch, false);
+  assert.equal(parseReceipt('Milk 4.30\nDEBIT 4.30\nBALANCE DUE 0.00').paid, undefined);
+  assert.equal(parseReceipt('BREAD 2.00\nCASH 5.00\nCHANGE 3.00\nAmount due 0.00').paid, undefined);
+  assert.equal(parseReceipt('Milk 0.00\nSUBTOTAL 0.00\nTOTAL 0.00').paid, 0);
+  assert.equal(parseReceipt('GRAND TOTAL\n$4,30').paid, 4.30);
+});
+
+test('contradictory totals stay out of checkout and missing lines raise a subtotal warning across stores', () => {
+  const receipt = parseReceipt('Walmart\nBread 3.50\nSubtotal 3.50\nHST 0.45\nTotal 39.50');
+  assert.equal(receipt.paid, undefined);
+  assert.equal(receipt.unverifiedTotal, 39.50);
+  assert.equal(parseReceipt('Milk 3.00\nSubtotal 3.00\nTotal 0.03').paid, undefined);
+  assert.equal(parseReceipt('Milk 3.00\nTotal 3.00\nTotal 30.00').paid, undefined);
+  const incomplete = parseReceipt('Bread 3.50\nSubtotal 4.50\nGST 0.20\nPST 0.25\nTotal 4.95');
+  assert.equal(incomplete.subtotalMismatch, true);
+  assert.equal(incomplete.paid, 4.95);
+  const valid = parseReceipt('Bread 3.50\nCOUPON -0.50\nSUBTOTAL 3.00\n3.00 HST (13.000)% 0.39\nTOTAL 3.39');
+  assert.equal(valid.subtotalMismatch, false);
+  assert.equal(valid.paid, 3.39);
+  assert.equal(parseReceipt('Bread 3.50\nPromo 0.50\nSubtotal 3.50').lines[0].total, 3.50);
+  assert.equal(parseReceipt('Bread 3.50\nPromo -0.50\nSubtotal 3.00').lines[0].total, 3);
+});
+
+test('rates require compatible units and cannot leak into another named product', () => {
+  const input = 'Milk 3.00\n2 @ 4.00\nBread 8.00\nApples 2.00 kg\nEggs 0.00';
+  const items = parseReceipt(input).lines;
+  assert.deepEqual(items.map(l => l.label), ['Milk', 'Bread', 'Eggs']);
+  assert.equal(items[1].quantity, undefined);
+  assert.equal(parseReceipt('BEEF 1 kg @ 3.00/lb 3.00').lines.length, 0);
+  assert.equal(parseReceipt('BEEF\n1 kg @ 3.00/lb 3.00').lines.length, 0);
+  assert.deepEqual(parseReceipt('BEEF\n1.2 kg @ $5.00/kg\n6.00').lines[0].quantity, measure(1.2, 'kg'));
+  assert.deepEqual(parseReceipt('Bread 4.00\n2 @ $2.00').lines[0].quantity, measure(2));
+  assert.equal(parseReceipt('2.00 HST (13.000)% 0.26\nTOTAL 2.26').lines.length, 0);
 });
 
 test('receipt matches only checked products, leaving uncertain matches and missing products optional', () => {
@@ -876,6 +935,22 @@ test('repeated receipt lines combine once, including zero and compatible units',
   rows[1].quantity = measure(1, 'L');
   assert.throws(() => receiptTools.combineLines(rows), /compatible units/);
   assert.throws(() => receiptTools.receiptList('Empty', [], []));
+});
+
+test('incompatible scans stay optional without blocking other items or losing compatible quantities', () => {
+  const raw = 'Metro\nNATREL FINFILT.2 3.20\nLACTAN PU.MILK2% 3.20\nBread 1.50\nBread 1.50';
+  const rows = receiptTools.matchReceipt(parseReceipt(raw).lines, [], [], undefined, 'Metro');
+  assert.deepEqual(rows.map(r => r.selected), [false, false, true, true]);
+  assert.equal(rows[0].conflict, true);
+  const { list } = receiptTools.receiptList('Test', rows, []);
+  assert.equal(list.items.length, 1);
+  assert.deepEqual(list.items[0].requested, measure(2));
+  rows[0].selected = true;
+  assert.equal(receiptTools.conflictsWithSelection(rows[0], { ...rows[1], selected: true }), true);
+  assert.equal(receiptTools.conflictsWithSelection(rows[0], rows[2]), false);
+  assert.equal(receiptTools.receiptList('Test', rows, []).list.items[0].brand, 'Natrel');
+  const units = parseReceipt('Apples 3.00\nApples 0.5 kg @ 2.00/kg 1.00');
+  assert.ok(receiptTools.matchReceipt(units.lines, [], []).every(r => r.conflict && !r.selected));
 });
 
 test('receipt list reuses products and adds brands without inventing trips or overwriting catalog prices', async () => {
@@ -968,11 +1043,51 @@ test('receipt reader works with an optional native module and remembers only con
   assert.deepEqual(await scanner.loadMatches(), [{ id: 'apple', brand: 'A', label: 'apple' }]);
 });
 
+test('mock photo through saved list and checkout keeps weights, discounts, paid amount and checked scope separate', async () => {
+  const { store } = sandbox();
+  const basket = [
+    ['Metro'], ['PRODUCE'], ['PREMIUM BANANA'], ['0.600 kg @ $2.00/kg', '1.20'],
+    ['Saving', '0.60'], ['(2)COKE BOTTLE H'], ['2 @ $3.00', '6.00'], ['MULTIPLE BUY', '-1.00'],
+    ['BREAD', '3.50'], ['SELECTION LARGE', '2.50'], ['BTL DEPOSIT', '0.20'],
+    ['SUBTOTAL', '12.40'], ['HST', '0.65'], ['TOTAL', '13.05'], ['DEBIT', '13.05'],
+  ];
+  const fragments = basket.flatMap(([label, price], i) => [
+    { text: label, x: 20, y: i * 20 - 1, height: 12, slope: -0.05 },
+    ...(price ? [{ text: price, x: 420, y: i * 20 - 21, height: 12, slope: 0 }] : []),
+  ]).reverse();
+  const reader = load('utils/receiptScanner', {
+    expo: { requireOptionalNativeModule: () => ({ scanReceipt: async () => fragments }) },
+    'expo-image-picker': {}, '@react-native-async-storage/async-storage': {},
+    './receipt': { receiptText }, './receiptMatching': receiptTools,
+  });
+  const text = await reader.readPhoto('file:///test.jpg');
+  const r = parseReceipt(text);
+  assert.equal(r.paid, 13.05);
+  assert.equal(r.subtotalMismatch, false);
+  const retailer = receiptDictionary.identifyStore(text);
+  const rows = receiptTools.matchReceipt(r.lines, [], [], undefined, retailer);
+  const { list, products } = receiptTools.receiptList('Test', rows, []);
+  await store.saveReceiptList(list, products);
+  const { items } = await store.getList(list.id);
+  assert.deepEqual(items.map(i => [i.name, i.requested, qty.linePrice(i)]), [
+    ['Bananas', measure(0.6, 'kg'), 1.20], ['Bottled Cola', measure(2), 5], ['BREAD', measure(1), 3.50],
+  ]);
+  const checked = items.slice(0, 2);
+  const active = { items, checkedItems: Object.fromEntries(checked.map(i => [trip.itemKey(i), { checked: true }])) };
+  const atCheckout = receiptTools.matchReceipt(r.lines, await store.getAllMasterItems(), [], checked, retailer);
+  const updates = receiptTools.receiptPurchases(items, active, atCheckout);
+  assert.equal(tripTotals(items, updates.checkedItems, updates.itemPrices).actual, 6.20);
+  assert.equal(trip.checkoutRate(items[1], updates).price, 2.50);
+  assert.equal(trip.checkoutRate(items[2], updates), undefined);
+  assert.deepEqual(trip.tripLine(items[0], updates).purchased, measure(0.6, 'kg'));
+  assert.equal((await store.getSessions()).length, 0);
+});
+
 test('receipt review waits for confirmation and skips unknown checkout lines in one tap', async () => {
   const react = require('react');
   for (const mode of ['list', 'trip']) {
     const { store, files } = sandbox();
-    const state = [], calls = [];
+    const state = [], calls = [], prompts = [];
     let cursor;
     const { ReceiptScanner } = load('components/ReceiptScanner', {
       react: { useMemo: fn => fn(), useRef: current => ({ current }), useState(value) {
@@ -984,7 +1099,12 @@ test('receipt review waits for confirmation and skips unknown checkout lines in 
       'react-native': {
         View: 'view', Text: 'text', TextInput: 'input', Modal: 'modal', TouchableOpacity: 'button',
         ScrollView: 'scroll', FlatList: 'list', KeyboardAvoidingView: 'keyboard', Keyboard: { dismiss() {} },
-        Platform: { OS: 'android' }, StyleSheet: { create: s => s }, Alert: { alert: assert.fail },
+        Platform: { OS: 'android' }, StyleSheet: { create: s => s }, Alert: {
+          alert: (title, message, buttons) => {
+            assert.equal(title, 'Replace selection?', message);
+            prompts.push(buttons);
+          },
+        },
       },
       'react-native-safe-area-context': { SafeAreaView: 'safe' },
       '../theme/ThemeContext': { useTheme: () => ({ theme: themes.THEMES[0] }) },
@@ -1021,6 +1141,19 @@ test('receipt review waits for confirmation and skips unknown checkout lines in 
       const list = await store.getList(calls[0]);
       assert.equal(list.name, 'Sunday');
       assert.equal(list.items.length, 2);
+      render().get('Back').onPress();
+      render().get('Receipt text').onChangeText('Metro\nNATREL FINFILT.2 4.00\nLACTAN.PU.MILK2% 4.50\nBread 2.00');
+      await render().get('Read text').onPress();
+      render().get('Review skipped lines (2)').onPress();
+      render().get('Include NATREL FINFILT.2').onPress();
+      render().get('Include LACTAN.PU.MILK2%').onPress();
+      assert.equal(prompts.length, 1);
+      assert.ok(render().has('Include LACTAN.PU.MILK2%'));
+      prompts[0].find(b => b.text === 'Replace').onPress();
+      assert.ok(render().has('Include NATREL FINFILT.2'));
+      await render().get('Create list').onPress();
+      const replaced = await store.getList(calls[1]);
+      assert.deepEqual(replaced.items.map(i => i.brand), ['Lactantia', 'no-brand']);
     } else {
       assert.equal(render().has('Identify Mints'), false);
       render().get('Review skipped lines (1)').onPress();
@@ -1033,6 +1166,19 @@ test('receipt review waits for confirmation and skips unknown checkout lines in 
       assert.equal(calls[0][0].length, 1);
       assert.equal(calls[0][0][0].total, 2.4);
       assert.equal(calls[0][1], 3.78);
+
+      // Replay the screen with a contradictory total. Nothing should submit
+      // the suspect value, and the shopper can correct it without rescanning.
+      render().get('Back').onPress();
+      render().get('Receipt text').onChangeText('Apples 2.40\nSubtotal 2.40\nHST 0.00\nTotal 24.00');
+      await render().get('Read text').onPress();
+      assert.equal(render().get('Receipt total').value, '');
+      await render().get('Apply to trip').onPress();
+      assert.equal(calls[1][1], undefined);
+      assert.equal(calls[1][0][0].total, 2.40);
+      render().get('Receipt total').onChangeText('2.40');
+      await render().get('Apply to trip').onPress();
+      assert.equal(calls[2][1], 2.40);
     }
   }
 });
